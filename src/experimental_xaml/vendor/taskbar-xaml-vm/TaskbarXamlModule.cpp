@@ -49,15 +49,19 @@ struct ModuleSlot {
     int anchor = -1;
     int previewTargetItem = -1;
     bool previewBefore = false;
+    bool previewCentralPosition = false;
     std::unique_ptr<TaskbarSlot> slot;
 };
 std::vector<ModuleSlot> g_moduleSlots;
 std::vector<std::uint64_t> g_layoutIds;
 std::vector<std::int32_t> g_layoutAnchors;
+std::vector<widget_bridge::Rect> g_surfaceRects;
+std::uint32_t g_surfaceDpi = 96;
 bool g_individual = false;
 bool g_centralPosition = false;
 Grid g_taskbarFrameGrid{ nullptr };
 FrameworkElement g_taskbarFrameRepeater{ nullptr };
+Grid g_individualContainer{ nullptr };
 FrameworkElement g_widget{ nullptr };
 std::unique_ptr<quotahub::xaml::WidgetSurfaceView> g_surfaceView;
 IInspectable g_trayObject{ nullptr };
@@ -250,6 +254,10 @@ bool RemoveModuleSlots() noexcept {
     g_moduleSlots.clear();
     g_layoutIds.clear();
     g_layoutAnchors.clear();
+    if (g_individualContainer) {
+        try { g_individualContainer.Children().Clear(); } catch (...) { ok = false; }
+        g_individualContainer = nullptr;
+    }
     return ok;
 }
 
@@ -285,8 +293,12 @@ bool InsertGroupedSlot() {
 }
 
 bool InsertCentralSlot(FrameworkElement const& widget, std::int32_t preferredGap) {
-    return g_taskbarFrameGrid && g_taskbarFrameRepeater && widget &&
-        g_centralSlot.Insert(g_taskbarFrameGrid, g_taskbarFrameRepeater, widget, preferredGap);
+    if (!g_taskbarFrameGrid || !g_taskbarFrameRepeater || !widget) return false;
+    if (!g_centralSlot.Insert(g_taskbarFrameGrid, g_taskbarFrameRepeater, widget, preferredGap)) {
+        g_centralSlot.Remove();
+        return false;
+    }
+    return true;
 }
 
 bool ConfigureCentralGroupedSlot() {
@@ -299,9 +311,16 @@ bool ConfigureCentralGroupedSlot() {
     return true;
 }
 
-bool BuildModuleSlots(std::uint64_t const* ids, std::int32_t const* anchors, std::uint32_t count) {
+bool BuildModuleSlots(std::uint64_t const* ids, std::int32_t const* anchors, std::uint32_t count, bool central = false) {
     if (!g_surfaceView || !g_trayObject || (count && (!ids || !anchors))) return false;
     try {
+        if (central) {
+            g_individualContainer = Grid();
+            g_individualContainer.Name(L"QuotaHubCentralIndividual");
+            g_individualContainer.IsHitTestVisible(true);
+            g_individualContainer.Width(g_surfaceView->Root().Width());
+            g_individualContainer.Height(g_surfaceView->Root().Height());
+        }
         g_moduleSlots.reserve(count);
         for (std::uint32_t remaining = count; remaining > 0; --remaining) {
             const std::uint32_t i = remaining - 1;
@@ -309,14 +328,25 @@ bool BuildModuleSlots(std::uint64_t const* ids, std::int32_t const* anchors, std
             entry.id = ids[i];
             entry.item = i;
             entry.anchor = anchors[i];
-            entry.slot = std::make_unique<TaskbarSlot>();
             auto root = g_surfaceView->ModuleRoot(entry.id);
-            bool inserted = false;
-            if (auto stack = g_trayObject.try_as<StackPanel>()) inserted = entry.slot->InsertAfter(stack, kAnchorName, root);
-            if (!inserted) { RemoveModuleSlots(); return false; }
-            if (!entry.slot->SetDesiredAnchor(entry.anchor)) {
-                entry.anchor = -1;
-                if (!entry.slot->SetDesiredAnchor(-1)) { entry.slot->Remove(); RemoveModuleSlots(); return false; }
+            if (central) {
+                if (!root) { RemoveModuleSlots(); return false; }
+                root.HorizontalAlignment(HorizontalAlignment::Left);
+                root.VerticalAlignment(VerticalAlignment::Top);
+                if (i < g_surfaceRects.size()) {
+                    const double scale = 96.0 / (std::max)(48u, g_surfaceDpi);
+                    root.Margin(Thickness{g_surfaceRects[i].left * scale, 0, 0, 0});
+                }
+                g_individualContainer.Children().Append(root);
+            } else {
+                entry.slot = std::make_unique<TaskbarSlot>();
+                bool inserted = false;
+                if (auto stack = g_trayObject.try_as<StackPanel>()) inserted = entry.slot->InsertAfter(stack, kAnchorName, root);
+                if (!inserted) { RemoveModuleSlots(); return false; }
+                if (!entry.slot->SetDesiredAnchor(entry.anchor)) {
+                    entry.anchor = -1;
+                    if (!entry.slot->SetDesiredAnchor(-1)) { entry.slot->Remove(); RemoveModuleSlots(); return false; }
+                }
             }
             g_moduleSlots.push_back(std::move(entry));
         }
@@ -330,18 +360,29 @@ bool BuildModuleSlots(std::uint64_t const* ids, std::int32_t const* anchors, std
         g_surfaceView->SetModuleDragCallbacks(
             [](std::size_t item, double x) {
                 auto it = std::find_if(g_moduleSlots.begin(), g_moduleSlots.end(), [item](auto const& s) { return s.item == item; });
-                if (it == g_moduleSlots.end() || !it->slot || !it->slot->TrayElement()) return -1;
+                if (it == g_moduleSlots.end() || (!g_centralPosition && (!it->slot || !it->slot->TrayElement()))) return -1;
                 try {
                     auto root = g_surfaceView->ModuleRoot(it->id);
-                    auto tray = it->slot->TrayElement();
+                    auto tray = g_centralPosition ? g_individualContainer.as<FrameworkElement>() : it->slot->TrayElement();
                     const double trayX = root.TransformToVisual(tray).TransformPoint({static_cast<float>(x), 0.0f}).X;
-                    const int anchor = it->slot->PreviewAnchorAt(trayX);
+                    int anchor = -1;
                     it->previewTargetItem = -1;
                     it->previewBefore = false;
+                    it->previewCentralPosition = false;
+                    if (g_centralPosition) {
+                        const double left = g_individualContainer.TransformToVisual(g_taskbarFrameRepeater).TransformPoint({0, 0}).X;
+                        const double right = left + g_individualContainer.ActualWidth();
+                        if (trayX < left - 12.0 || trayX > right + 12.0) {
+                            anchor = g_centralSlot.PreviewAtRepeaterX(
+                                root.TransformToVisual(g_taskbarFrameRepeater).TransformPoint({static_cast<float>(x), 0.0f}).X);
+                            it->previewCentralPosition = anchor >= 0;
+                            return anchor;
+                        }
+                    } else anchor = it->slot->PreviewAnchorAt(trayX);
                     double bestDistance = (std::numeric_limits<double>::max)();
                     FrameworkElement targetRoot{ nullptr };
                     for (auto const& candidate : g_moduleSlots) {
-                        if (candidate.item == item || !candidate.slot) continue;
+                        if (candidate.item == item || (!g_centralPosition && !candidate.slot)) continue;
                         auto candidateRoot = g_surfaceView->ModuleRoot(candidate.id);
                         if (!candidateRoot) continue;
                         const auto center = candidateRoot.TransformToVisual(tray).TransformPoint(
@@ -355,7 +396,7 @@ bool BuildModuleSlots(std::uint64_t const* ids, std::int32_t const* anchors, std
                         }
                     }
                     // Only override the native/peer preview if the cursor is actually near the other quota.
-                    if (targetRoot && bestDistance <= (std::max)(8.0, targetRoot.ActualWidth() / 2.0 + 4.0) && !it->slot->PreviewMarkerAtElement(targetRoot, it->previewBefore))
+                    if (!g_centralPosition && targetRoot && bestDistance <= (std::max)(8.0, targetRoot.ActualWidth() / 2.0 + 4.0) && !it->slot->PreviewMarkerAtElement(targetRoot, it->previewBefore))
                         it->previewTargetItem = -1;
                     if (targetRoot && bestDistance > (std::max)(8.0, targetRoot.ActualWidth() / 2.0 + 4.0)) {it->previewTargetItem = -1; it->previewBefore = false;}
                     if (it->previewTargetItem < 0) it->previewBefore = false;
@@ -364,21 +405,24 @@ bool BuildModuleSlots(std::uint64_t const* ids, std::int32_t const* anchors, std
             },
             [](std::size_t item) {
                 auto it = std::find_if(g_moduleSlots.begin(), g_moduleSlots.end(), [item](auto const& s) { return s.item == item; });
-                if (it == g_moduleSlots.end() || !it->slot) return widget_bridge::ModuleDrop{};
+                if (it == g_moduleSlots.end() || (!g_centralPosition && !it->slot)) return widget_bridge::ModuleDrop{};
                 widget_bridge::ModuleDrop drop;
-                drop.anchor = it->slot->CommitAnchorPreview();
+                drop.anchor = it->previewCentralPosition ? g_centralSlot.CommitPreview() : (it->slot ? it->slot->CommitAnchorPreview() : -1);
                 drop.targetItem = it->previewTargetItem;
                 drop.before = it->previewBefore;
                 it->previewTargetItem = -1;
                 it->previewBefore = false;
+                it->previewCentralPosition = false;
                 return drop;
             },
             [](std::size_t item) {
                 auto it = std::find_if(g_moduleSlots.begin(), g_moduleSlots.end(), [item](auto const& s) { return s.item == item; });
-                if (it != g_moduleSlots.end() && it->slot) {
-                    it->slot->CancelPreview();
+                if (it != g_moduleSlots.end()) {
+                    if (it->slot) it->slot->CancelPreview();
+                    if (it->previewCentralPosition) g_centralSlot.CancelPreview();
                     it->previewTargetItem = -1;
                     it->previewBefore = false;
+                    it->previewCentralPosition = false;
                 }
             });
         return true;
@@ -676,6 +720,23 @@ extern "C" HRESULT WINAPI QuotaHubTaskbarXamlUpdateSurface(
     hr = g_surfaceView->Update(premultipliedBgra, widthPx, heightPx, dpi, itemRects,
                                itemIds, itemAnchors, individual != FALSE, itemCount,
                                sessionId, generation);
+    if (SUCCEEDED(hr)) {
+        g_surfaceDpi = dpi;
+        if (itemCount) g_surfaceRects.assign(itemRects, itemRects + itemCount);
+        else g_surfaceRects.clear();
+    }
+    if (SUCCEEDED(hr) && g_centralPosition && individual != FALSE && g_individualContainer) {
+        try {
+            const double scale = 96.0 / dpi;
+            g_individualContainer.Width(widthPx * scale);
+            g_individualContainer.Height(heightPx * scale);
+            for (std::uint32_t i = 0; i < itemCount; ++i) {
+                auto module = g_surfaceView->ModuleRoot(itemIds[i]);
+                if (module) module.Margin(Thickness{itemRects[i].left * scale, 0, 0, 0});
+            }
+            (void)g_centralSlot.Reflow();
+        } catch (...) { hr = E_FAIL; }
+    }
     if (FAILED(hr)) RecordFailure(L"surface-update", hr);
     else g_failures = 0;
     LogSurface(L"writeablebitmap-update", hr);
@@ -692,43 +753,55 @@ extern "C" HRESULT WINAPI QuotaHubTaskbarXamlSetWidgetLayout(
         !g_trayObject || !g_surfaceView || itemCount > widget_bridge::kMaxItems ||
         (itemCount && (!itemIds || !itemAnchors)))
         return E_INVALIDARG;
-    if (individual != FALSE && g_centralPosition) {
-        if (!g_centralSlot.Remove()) return E_FAIL;
-        g_centralPosition = false;
-    }
     if (individual != FALSE) {
-        // Central overlay currently requires per-module hit geometry; retain the proven
-        // individual taskbar slots until that adapter path is available.
-        centralPosition = FALSE;
         for (std::uint32_t i = 0; i < itemCount; ++i) {
             if (itemAnchors[i] < widget_bridge::kMinGridAnchor ||
                 itemAnchors[i] >= static_cast<std::int32_t>(widget_bridge::kMaxGridColumns)) return E_INVALIDARG;
             if (itemIds[i]) for (std::uint32_t j = 0; j < i; ++j)
                 if (itemIds[j] == itemIds[i]) return HRESULT_FROM_WIN32(ERROR_DUP_NAME);
         }
-        bool rebuild = !g_individual || itemCount != g_layoutIds.size();
+        const bool wantCentral = centralPosition != FALSE;
+        bool rebuild = !g_individual || g_centralPosition != wantCentral || itemCount != g_layoutIds.size();
         for (std::uint32_t i = 0; !rebuild && i < itemCount; ++i)
             rebuild = g_layoutIds[i] != itemIds[i] || g_layoutAnchors[i] != itemAnchors[i];
         if (rebuild) {
+            if (g_centralSlot.IsAttached() && !g_centralSlot.Remove()) return E_FAIL;
             if (g_slot.IsAttached() && !g_slot.Remove()) return E_FAIL;
             if (!RemoveModuleSlots()) return E_FAIL;
             g_individual = true;
-            if (!BuildModuleSlots(itemIds, itemAnchors, itemCount)) {
+            g_centralPosition = wantCentral;
+            if (!BuildModuleSlots(itemIds, itemAnchors, itemCount, wantCentral)) {
                 g_individual = false;
+                g_centralPosition = false;
                 InsertGroupedSlot();
                 return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
             }
+            if (wantCentral && !InsertCentralSlot(g_individualContainer, desiredGridColumn)) {
+                g_centralPosition = false;
+                RemoveModuleSlots();
+                if (!BuildModuleSlots(itemIds, itemAnchors, itemCount)) return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
+                g_individual = true;
+                g_surfaceView->SetDragEnabled(positionLocked == FALSE);
+                Log(L"central-slot-unavailable-individual-fallback");
+                return S_FALSE;
+            }
+        } else if (wantCentral) {
+            g_centralSlot.SetPreferredGap(desiredGridColumn);
         }
-        const bool canDrag = positionLocked == FALSE && std::any_of(g_moduleSlots.begin(), g_moduleSlots.end(),
-            [](auto const& item) { return item.slot && item.slot->AnchorCount() > 1; });
+        const bool canDrag = positionLocked == FALSE && (wantCentral ||
+            std::any_of(g_moduleSlots.begin(), g_moduleSlots.end(),
+                [](auto const& item) { return item.slot && item.slot->AnchorCount() > 1; }));
         g_surfaceView->SetDragEnabled(canDrag);
-        Log(canDrag ? L"individual-modules-attached-draggable" : L"individual-modules-attached-locked", S_OK);
+        Log(wantCentral ? L"central-individual-layout-ready" :
+            (canDrag ? L"individual-modules-attached-draggable" : L"individual-modules-attached-locked"), S_OK);
         return S_OK;
     }
 
     if (g_individual) {
+        if (g_centralPosition && !g_centralSlot.Remove()) return E_FAIL;
         if (!RemoveModuleSlots()) return E_FAIL;
         g_individual = false;
+        g_centralPosition = false;
     }
     if (centralPosition != FALSE) {
         if (!g_centralPosition) {
