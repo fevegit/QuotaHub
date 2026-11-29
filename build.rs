@@ -18,7 +18,9 @@ fn main() {
     println!("cargo:rerun-if-changed={}", key.display());
     println!("cargo:rerun-if-env-changed=QUOTAHUB_RELEASE_KEY");
     let file_key = std::fs::read_to_string(&key).ok().filter(|value| !value.trim().is_empty());
-    let env_key = std::env::var("QUOTAHUB_RELEASE_KEY").ok();
+    let env_key = std::env::var("QUOTAHUB_RELEASE_KEY")
+        .ok()
+        .filter(|value| !value.trim().is_empty());
     if let Some(hex) = file_key.or(env_key) {
         let hex = hex.trim();
         assert!(
