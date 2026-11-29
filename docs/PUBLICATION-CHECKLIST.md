@@ -10,4 +10,3 @@
 - Run controlled native-XAML checks on the exact supported Windows build, including Grouped/Individual layout, DPI, central placement, lock, startup and failure recovery. Do not broaden exact Explorer/PDB gates from static review.
 - Test QuotaHub/BatteryHub coexistence and visual parity in both start/exit orders, then measure idle/interacting/simultaneous CPU, memory and writes.
 - Review draft-release workflows and signing policy. Nothing was uploaded or published.
-
