@@ -1,0 +1,83 @@
+# Maintainer-only packaging; never starts QuotaHub, touches Explorer or installs tools.
+[CmdletBinding()]
+param([string]$OutputDirectory, [string]$InnoCompiler, [switch]$NativePreview, [string]$PdbPath)
+$ErrorActionPreference = 'Stop'
+$root = $PSScriptRoot
+$version = '0.42.0'
+$target = 'x86_64-pc-windows-msvc'
+$suffix = if ($NativePreview) { '-native-preview' } else { '' }
+if ($NativePreview) {
+    if ($InnoCompiler) { throw 'Native preview is portable only; the installer remains tray-only.' }
+    if (-not $PdbPath) { throw 'Native preview requires an explicit matching local -PdbPath.' }
+    $PdbPath = (Resolve-Path -LiteralPath $PdbPath).Path
+    if ((Get-FileHash -LiteralPath $PdbPath -Algorithm SHA256).Hash -ne '8931A245D372B301976135B6FEDAD2B6C26F3DD4DBA10E9E9BFAD3BEA45C108D') { throw 'PDB hash mismatch.' }
+} elseif ($PdbPath) { throw '-PdbPath is only used with -NativePreview.' }
+if (-not $OutputDirectory) { $OutputDirectory = Join-Path $root "dist\$version$suffix" }
+$out = [IO.Path]::GetFullPath($OutputDirectory)
+if (Test-Path -LiteralPath $out) { throw "Output exists: $out. Choose a fresh -OutputDirectory." }
+if ($InnoCompiler) {
+    $InnoCompiler = (Resolve-Path -LiteralPath $InnoCompiler).Path
+    if ([IO.Path]::GetFileName($InnoCompiler) -ine 'ISCC.exe') { throw 'Specify the trusted Inno Setup ISCC.exe compiler.' }
+}
+Push-Location -LiteralPath $root
+try {
+    # Native mode is explicitly requested; normal installer stays tray-only.
+    $features = @()
+    if ($NativePreview) { $features += @("--features", "experimental-xaml") }
+    cargo test --target $target @features
+    if ($LASTEXITCODE -ne 0) { throw 'Rust tests failed.' }
+    cargo build --release --bins --locked --target $target @features
+    if ($LASTEXITCODE -ne 0) { throw 'Release build failed.' }
+    $bin = Join-Path $root "target\$target\release"
+    $payload = Join-Path $out 'QuotaHub'
+    $run = Join-Path $payload 'target\xaml-preview\candidate\run'
+    $scripts = Join-Path $payload 'scripts'
+    New-Item -ItemType Directory -Path $run,$scripts -Force | Out-Null
+    Copy-Item -LiteralPath (Join-Path $bin 'quotahub.exe') -Destination (Join-Path $run 'QuotaHub-Xaml.exe')
+    Copy-Item -LiteralPath (Join-Path $bin 'quotahub-launcher.exe') -Destination (Join-Path $payload 'QuotaHub.exe')
+    Copy-Item -LiteralPath (Join-Path $root 'res\quotahub.ico') -Destination $payload
+    foreach ($name in @('LICENSE','README.md','Start-QuotaHub-Ready.ps1','Set-QuotaHub-Startup.ps1','Stop-QuotaHub-Xaml.ps1','Prepare-QuotaHub-Update.ps1')) {
+        Copy-Item -LiteralPath (Join-Path $root $name) -Destination $payload
+    }
+    Copy-Item -LiteralPath (Join-Path $root 'scripts\Resolve-Codex.ps1') -Destination $scripts
+    Copy-Item -LiteralPath (Join-Path $root 'packaging\USER-README.txt') -Destination $payload
+    if ($NativePreview) {
+        Copy-Item -LiteralPath (Join-Path $root 'scripts\Get-QuotaHubSymbols.ps1') -Destination $scripts
+        $hostStage = Join-Path $out 'native-build'
+        & "$root\scripts\Build-ExperimentalXaml.ps1" -PdbPath $PdbPath -OutputDirectory $hostStage
+        $hostPayload = Join-Path $payload 'target\xaml-preview\candidate\host'
+        New-Item -ItemType Directory -Path $hostPayload | Out-Null
+        foreach ($name in @('QuotaHubExplorerXamlAdapter.dll','QuotaHubTaskbarHostTest.exe')) {
+            Copy-Item -LiteralPath (Join-Path $hostStage $name) -Destination $hostPayload
+        }
+        Copy-Item -LiteralPath (Join-Path $root 'Enable-QuotaHub-NativePreview.ps1') -Destination $payload
+        Copy-Item -LiteralPath (Join-Path $root 'packaging\NATIVE-README.txt') -Destination (Join-Path $payload 'USER-README.txt') -Force
+        # The local PDB is required for building/testing, never redistributed.
+        Remove-Item -LiteralPath (Join-Path $hostStage 'Taskbar.pdb') -Force
+    }
+    $channel = if ($NativePreview) { 'native-preview' } else { 'tray' }
+    [ordered]@{ schema = 1; product = 'QuotaHub'; version = $version; channel = $channel; architecture = 'windows-x64' } | ConvertTo-Json -Compress | Set-Content -LiteralPath (Join-Path $payload 'package.json') -Encoding ascii
+    # Include corresponding source, license and exact resolved Cargo dependencies list.
+    # Explicit allowlist: never include local history, build logs, PDBs, target or .git.
+    $source = Join-Path $out 'source-stage'
+    New-Item -ItemType Directory -Path $source | Out-Null
+    foreach ($name in @('.cargo','src','res','scripts','tests','packaging','Cargo.toml','Cargo.lock','build.rs','LICENSE','README.md','.gitignore','Build-QuotaHub-Package.ps1','Prepare-QuotaHub-Update.ps1','Enable-QuotaHub-NativePreview.ps1','Start-QuotaHub-Ready.ps1','Set-QuotaHub-Startup.ps1','Stop-QuotaHub-Xaml.ps1','Start-QuotaHub-Xaml.ps1','Start-QuotaHub.ps1','Measure-QuotaHub.ps1','Measure-QuotaHub-Refresh.ps1','Compare-QuotaHub-Quota.ps1')) {
+        Copy-Item -LiteralPath (Join-Path $root $name) -Destination $source -Recurse
+    }
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [IO.Compression.ZipFile]::CreateFromDirectory($source,(Join-Path $payload 'QuotaHub-source.zip'))
+    $zip = Join-Path $out "QuotaHub-$version-windows-x64$suffix-portable.zip"
+    [IO.Compression.ZipFile]::CreateFromDirectory($payload,$zip,[IO.Compression.CompressionLevel]::Optimal,$true)
+    $artifacts = @($zip)
+    if ($InnoCompiler) {
+        $iss = Join-Path $out 'QuotaHub.iss'
+        Copy-Item -LiteralPath (Join-Path $root 'packaging\QuotaHub.iss') -Destination $iss
+        & $InnoCompiler $iss
+        if ($LASTEXITCODE -ne 0) { throw 'Installer compilation failed. Portable ZIP is still available.' }
+        $setup = Join-Path $out "QuotaHub-$version-windows-x64-setup.exe"
+        if (-not (Test-Path -LiteralPath $setup -PathType Leaf)) { throw 'Installer output missing.' }
+        $artifacts += $setup
+    }
+    $artifacts | ForEach-Object { $hash = (Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash.ToLowerInvariant(); "$hash  $([IO.Path]::GetFileName($_))" } | Set-Content -LiteralPath (Join-Path $out 'SHA256SUMS.txt') -Encoding ascii
+    Write-Host "Package(s) created in $out. No application started."
+} finally { Pop-Location }
