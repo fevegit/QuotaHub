@@ -305,7 +305,7 @@ bool Publisher::Publish(DWORD const* bgra, std::uint32_t width, std::uint32_t he
                         std::uint32_t dpi, Rect const* itemRects, std::uint64_t const* itemIds,
                         std::int32_t const* itemAnchors, std::uint32_t itemCount, bool individual,
                         bool lightTheme, bool hover, bool positionLocked,
-                        std::int32_t desiredGridColumn) noexcept {
+                        std::int32_t desiredGridColumn, bool centralPosition) noexcept {
     if (!m_surface || !m_requested || !bgra || !ValidSurface(width, height,
             static_cast<std::uint32_t>(static_cast<std::uint64_t>(width) * height * 4u), itemCount, dpi) ||
         (itemCount && (!itemRects || !itemIds || !itemAnchors))) return false;
@@ -322,7 +322,8 @@ bool Publisher::Publish(DWORD const* bgra, std::uint32_t width, std::uint32_t he
     if (InterlockedCompareExchange(sequence, 0, 0) & 1) return false;
     if (desiredGridColumn < kMinGridAnchor || desiredGridColumn >= static_cast<std::int32_t>(kMaxGridColumns)) return false;
     const std::uint32_t flags = (lightTheme ? 1u : 0u) | (hover ? 2u : 0u) |
-                                (positionLocked ? 4u : 0u) | (individual ? 8u : 0u);
+                                (positionLocked ? 4u : 0u) | (individual ? 8u : 0u) |
+                                (centralPosition ? 16u : 0u);
     const std::uint32_t bytes = static_cast<std::uint32_t>(pixels * sizeof(std::uint32_t));
     const bool same = s.widthPx == width && s.heightPx == height && s.dpi == dpi &&
                       s.itemCount == itemCount && s.pixelBytes == bytes && s.flags == flags &&
@@ -409,7 +410,7 @@ bool Publisher::ReadReadySlot(RECT& screenRect) const noexcept {
     const auto pixelBytes = m_surface->pixelBytes;
     const auto flags = m_surface->flags;
     const bool validContent = m_surface->magic == kMagic && m_surface->version == kVersion && sessionId &&
-        !(flags & ~15u) && ValidSurface(width, height, pixelBytes, itemCount, dpi) && ValidFrame(*m_surface);
+        !(flags & ~31u) && ValidSurface(width, height, pixelBytes, itemCount, dpi) && ValidFrame(*m_surface);
     MemoryBarrier();
     if (frameBefore != InterlockedCompareExchange(frameSequence, 0, 0)) return keepPrevious();
     if (!validContent) return revoke();

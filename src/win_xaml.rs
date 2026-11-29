@@ -65,7 +65,7 @@ impl Bridge {
         if self.last!=Some(key)||self.shown!=Some(pose) {
             let (pixels,width,height,rects)=render(key,paint,pose);
             let order=layout.order();let ids=order.map(|i|i as u64+1);let anchors=order.map(|i|layout.anchors[i]);
-            if self.publisher.publish(&pixels,width,height,dpi,&rects,&ids,&anchors,layout.individual,light,key.hover.is_some(),!layout.unlocked,layout.group_anchor){self.last=Some(key);self.rects=rects;self.width=width as i32;self.shown=Some(pose);}
+        if self.publisher.publish(&pixels,width,height,dpi,&rects,&ids,&anchors,layout.individual,light,key.hover.is_some(),!layout.unlocked,if layout.central_position {layout.app_gap}else{layout.group_anchor},layout.central_position){self.last=Some(key);self.rects=rects;self.width=width as i32;self.shown=Some(pose);}
         }
         if self.flight.is_some_and(|(_,at)|at.elapsed()>=Duration::from_millis(STRIP_SLIDE_MS)){self.flight=None;}
         let ready=self.publisher.ready_slot().is_some();

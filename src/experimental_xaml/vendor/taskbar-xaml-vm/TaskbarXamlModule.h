@@ -35,7 +35,7 @@ extern "C" {
         std::uint64_t sessionId, std::uint32_t generation);
     __declspec(dllexport) HRESULT WINAPI QuotaHubTaskbarXamlSetWidgetLayout(
         BOOL individual, std::uint64_t const* itemIds, std::int32_t const* itemAnchors,
-        std::uint32_t itemCount, std::int32_t desiredGridColumn, BOOL positionLocked);
+        std::uint32_t itemCount, std::int32_t desiredGridColumn, BOOL positionLocked, BOOL centralPosition);
     __declspec(dllexport) HRESULT WINAPI QuotaHubTaskbarXamlSetWidgetPosition(std::int32_t desiredGridColumn, BOOL positionLocked);
     __declspec(dllexport) HRESULT WINAPI QuotaHubTaskbarXamlGetWidgetScreenRect(HWND taskbarWindow, RECT* screenRect);
     __declspec(dllexport) HRESULT WINAPI QuotaHubTaskbarXamlSetWidgetVisible(BOOL visible);

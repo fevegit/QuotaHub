@@ -558,7 +558,8 @@ bool RefreshWidgetSurface(HWND taskbarWindow) noexcept {
                                                       frame.itemIds.data(), frame.itemAnchors.data(),
                                                       static_cast<std::uint32_t>(frame.itemIds.size()),
                                                       frame.desiredGridColumn,
-                                                      (frame.flags & 4u) ? TRUE : FALSE);
+                                                      (frame.flags & 4u) ? TRUE : FALSE,
+                                                      (frame.flags & 16u) ? TRUE : FALSE);
         if (FAILED(hr)) {
             AdapterTrace(L"writeablebitmap-update-failed", hr, &frame);
             InterlockedExchange(&g_uiSlotValid, 0);

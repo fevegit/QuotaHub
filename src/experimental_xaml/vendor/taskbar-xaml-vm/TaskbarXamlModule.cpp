@@ -9,6 +9,7 @@
 #include <winrt/Windows.UI.Xaml.Media.h>
 
 #include "TaskbarSlot.h"
+#include "CentralTaskbarSlot.h"
 #include "../diagnostics/StableDiagnosticGate.h"
 #include "TaskbarXamlModule.h"
 #include "../taskbar-xaml-widget/WidgetSurfaceView.h"
@@ -41,6 +42,7 @@ constexpr wchar_t kAnchorName[] = L"NotifyIconStack";
 constexpr size_t kMaxTreeNodes = 4096;
 
 TaskbarSlot g_slot;
+CentralTaskbarSlot g_centralSlot;
 struct ModuleSlot {
     std::uint64_t id = 0;
     std::uint32_t item = 0;
@@ -53,6 +55,9 @@ std::vector<ModuleSlot> g_moduleSlots;
 std::vector<std::uint64_t> g_layoutIds;
 std::vector<std::int32_t> g_layoutAnchors;
 bool g_individual = false;
+bool g_centralPosition = false;
+Grid g_taskbarFrameGrid{ nullptr };
+FrameworkElement g_taskbarFrameRepeater{ nullptr };
 FrameworkElement g_widget{ nullptr };
 std::unique_ptr<quotahub::xaml::WidgetSurfaceView> g_surfaceView;
 IInspectable g_trayObject{ nullptr };
@@ -204,7 +209,7 @@ void RecordFailure(wchar_t const* eventName, HRESULT hr) noexcept {
     Log(eventName, hr);
     if (g_failures >= kFailureLimit && !g_disabled) {
         g_disabled = true;
-        if (g_taskbarThread == GetCurrentThreadId() && (g_slot.IsAttached() || !g_moduleSlots.empty())) {
+        if (g_taskbarThread == GetCurrentThreadId() && (g_centralSlot.IsAttached() || g_slot.IsAttached() || !g_moduleSlots.empty())) {
             try {
                 if (RemoveAllSlots()) {
                     g_trayObject = nullptr;
@@ -249,10 +254,12 @@ bool RemoveModuleSlots() noexcept {
 }
 
 bool RemoveAllSlots() noexcept {
+    const bool central = !g_centralSlot.IsAttached() || g_centralSlot.Remove();
     const bool modules = RemoveModuleSlots();
     const bool grouped = !g_slot.IsAttached() || g_slot.Remove();
     g_individual = false;
-    return modules && grouped;
+    g_centralPosition = false;
+    return central && modules && grouped;
 }
 
 bool ConfigureGroupedSlot() {
@@ -275,6 +282,21 @@ bool InsertGroupedSlot() {
     bool inserted = false;
     if (auto stack = g_trayObject.try_as<StackPanel>()) inserted = g_slot.InsertAfter(stack, kAnchorName, root);
     return inserted && ConfigureGroupedSlot();
+}
+
+bool InsertCentralSlot(FrameworkElement const& widget, std::int32_t preferredGap) {
+    return g_taskbarFrameGrid && g_taskbarFrameRepeater && widget &&
+        g_centralSlot.Insert(g_taskbarFrameGrid, g_taskbarFrameRepeater, widget, preferredGap);
+}
+
+bool ConfigureCentralGroupedSlot() {
+    if (!g_surfaceView || !g_centralSlot.IsAttached()) return false;
+    g_surfaceView->SetDragCallbacks(
+        [](double x) { return g_centralSlot.PreviewAt(x); },
+        [] { return g_centralSlot.CommitPreview(); },
+        [] { g_centralSlot.CancelPreview(); },
+        [](wchar_t const* event) { Log(event); });
+    return true;
 }
 
 bool BuildModuleSlots(std::uint64_t const* ids, std::int32_t const* anchors, std::uint32_t count) {
@@ -405,6 +427,8 @@ HRESULT FindTaskbarTray(UIElement const& root, FrameworkElement& result) {
     if (!root) return E_POINTER;
     std::vector<DependencyObject> pending{ root };
     FrameworkElement found{ nullptr };
+    Grid frameGrid{ nullptr };
+    FrameworkElement taskRepeater{ nullptr };
     size_t visited = 0;
     while (!pending.empty()) {
         if (++visited > kMaxTreeNodes) return HRESULT_FROM_WIN32(ERROR_BUFFER_OVERFLOW);
@@ -414,6 +438,17 @@ HRESULT FindTaskbarTray(UIElement const& root, FrameworkElement& result) {
         if (element && element.Name() == kTrayName) {
             if (found) return HRESULT_FROM_WIN32(ERROR_DUP_NAME);
             found = element;
+        }
+        if (element && element.Name() == L"RootGrid") {
+            auto parent = VisualTreeHelper::GetParent(element).try_as<FrameworkElement>();
+            if (parent && parent.Name() == L"TaskbarFrame") {
+                if (frameGrid) return HRESULT_FROM_WIN32(ERROR_DUP_NAME);
+                frameGrid = element.try_as<Grid>();
+            }
+        }
+        if (element && element.Name() == L"TaskbarFrameRepeater") {
+            if (taskRepeater) return HRESULT_FROM_WIN32(ERROR_DUP_NAME);
+            taskRepeater = element;
         }
         const auto count = VisualTreeHelper::GetChildrenCount(node);
         if (count > kMaxTreeNodes - pending.size()) return HRESULT_FROM_WIN32(ERROR_BUFFER_OVERFLOW);
@@ -433,6 +468,12 @@ HRESULT FindTaskbarTray(UIElement const& root, FrameworkElement& result) {
     else if (auto stack = found.try_as<StackPanel>()) countDirectAnchors(stack.Children());
     else return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
     if (anchorCount != 1) return HRESULT_FROM_WIN32(anchorCount ? ERROR_DUP_NAME : ERROR_NOT_FOUND);
+    auto repeaterParent = taskRepeater ? VisualTreeHelper::GetParent(taskRepeater).try_as<Grid>() : nullptr;
+    if (!frameGrid || !taskRepeater || !repeaterParent || repeaterParent != frameGrid ||
+        winrt::get_class_name(taskRepeater) != L"Microsoft.UI.Xaml.Controls.ItemsRepeater")
+        return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
+    g_taskbarFrameGrid = frameGrid;
+    g_taskbarFrameRepeater = taskRepeater;
     result = found;
     return S_OK;
 }
@@ -509,7 +550,7 @@ HRESULT AttachFromAbi(void* trayAbi, BOOL primaryHorizontalTaskbar, wchar_t cons
         try {
             IInspectable tray{ nullptr };
             copy_from_abi(tray, trayAbi);
-            if (g_trayObject && g_trayObject == tray && g_widget && (g_individual || g_slot.IsAttached())) {
+            if (g_trayObject && g_trayObject == tray && g_widget && (g_centralPosition || g_individual || g_slot.IsAttached())) {
                 g_failures = 0;
                 Log(L"already-attached");
                 return S_FALSE;
@@ -643,7 +684,7 @@ extern "C" HRESULT WINAPI QuotaHubTaskbarXamlUpdateSurface(
 
 extern "C" HRESULT WINAPI QuotaHubTaskbarXamlSetWidgetLayout(
     BOOL individual, std::uint64_t const* itemIds, std::int32_t const* itemAnchors,
-    std::uint32_t itemCount, std::int32_t desiredGridColumn, BOOL positionLocked) {
+    std::uint32_t itemCount, std::int32_t desiredGridColumn, BOOL positionLocked, BOOL centralPosition) {
     HRESULT hr = CheckThread();
     if (FAILED(hr)) return hr;
     if (desiredGridColumn < widget_bridge::kMinGridAnchor ||
@@ -651,7 +692,14 @@ extern "C" HRESULT WINAPI QuotaHubTaskbarXamlSetWidgetLayout(
         !g_trayObject || !g_surfaceView || itemCount > widget_bridge::kMaxItems ||
         (itemCount && (!itemIds || !itemAnchors)))
         return E_INVALIDARG;
+    if (individual != FALSE && g_centralPosition) {
+        if (!g_centralSlot.Remove()) return E_FAIL;
+        g_centralPosition = false;
+    }
     if (individual != FALSE) {
+        // Central overlay currently requires per-module hit geometry; retain the proven
+        // individual taskbar slots until that adapter path is available.
+        centralPosition = FALSE;
         for (std::uint32_t i = 0; i < itemCount; ++i) {
             if (itemAnchors[i] < widget_bridge::kMinGridAnchor ||
                 itemAnchors[i] >= static_cast<std::int32_t>(widget_bridge::kMaxGridColumns)) return E_INVALIDARG;
@@ -682,6 +730,28 @@ extern "C" HRESULT WINAPI QuotaHubTaskbarXamlSetWidgetLayout(
         if (!RemoveModuleSlots()) return E_FAIL;
         g_individual = false;
     }
+    if (centralPosition != FALSE) {
+        if (!g_centralPosition) {
+            if (g_slot.IsAttached() && !g_slot.Remove()) return E_FAIL;
+            if (!g_widget) g_widget = g_surfaceView->Root();
+            if (!InsertCentralSlot(g_widget, desiredGridColumn)) {
+                g_centralPosition = false;
+                if (!InsertGroupedSlot()) return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
+                g_surfaceView->SetDragEnabled(FALSE);
+                Log(L"central-slot-unavailable-grouped-fallback");
+                return S_FALSE;
+            }
+            g_centralPosition = true;
+            if (!ConfigureCentralGroupedSlot()) return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
+        } else g_centralSlot.SetPreferredGap(desiredGridColumn);
+        g_surfaceView->SetDragEnabled(positionLocked == FALSE);
+        Log(L"central-grouped-layout-ready", S_OK);
+        return S_OK;
+    }
+    if (g_centralPosition) {
+        if (!g_centralSlot.Remove()) return E_FAIL;
+        g_centralPosition = false;
+    }
     if (!g_slot.IsAttached() && !InsertGroupedSlot()) return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
     bool moved = g_slot.SetDesiredColumn(desiredGridColumn);
     if (!moved && desiredGridColumn != -1) {
@@ -704,13 +774,13 @@ extern "C" HRESULT WINAPI QuotaHubTaskbarXamlSetWidgetLayout(
 }
 
 extern "C" HRESULT WINAPI QuotaHubTaskbarXamlSetWidgetPosition(std::int32_t desiredGridColumn, BOOL positionLocked) {
-    return QuotaHubTaskbarXamlSetWidgetLayout(FALSE, nullptr, nullptr, 0, desiredGridColumn, positionLocked);
+    return QuotaHubTaskbarXamlSetWidgetLayout(FALSE, nullptr, nullptr, 0, desiredGridColumn, positionLocked, FALSE);
 }
 
 extern "C" HRESULT WINAPI QuotaHubTaskbarXamlGetWidgetScreenRect(HWND taskbarWindow, RECT* screenRect) {
     HRESULT hr = CheckThread();
     if (FAILED(hr)) return hr;
-    if (!screenRect || !g_surfaceView || (!g_individual && !g_slot.IsAttached()) ||
+    if (!screenRect || !g_surfaceView || (!g_centralPosition && !g_individual && !g_slot.IsAttached()) ||
         (g_individual && g_moduleSlots.empty())) return E_INVALIDARG;
     hr = g_surfaceView->GetScreenRect(taskbarWindow, *screenRect);
     LogSurface(L"xaml-geometry-ready", hr, SUCCEEDED(hr) ? screenRect : nullptr);
@@ -720,7 +790,7 @@ extern "C" HRESULT WINAPI QuotaHubTaskbarXamlGetWidgetScreenRect(HWND taskbarWin
 extern "C" HRESULT WINAPI QuotaHubTaskbarXamlSetWidgetVisible(BOOL visible) {
     HRESULT hr = CheckThread();
     if (FAILED(hr)) return hr;
-    if (!g_surfaceView || (!g_individual && !g_slot.IsAttached()) ||
+    if (!g_surfaceView || (!g_centralPosition && !g_individual && !g_slot.IsAttached()) ||
         (g_individual && g_moduleSlots.empty())) {
         hr = HRESULT_FROM_WIN32(ERROR_NOT_READY);
         Log(visible ? L"show-not-ready-no-attached-xaml-slot" : L"hide-not-ready-no-attached-xaml-slot", hr);

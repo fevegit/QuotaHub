@@ -9,15 +9,17 @@ pub struct Layout {
     pub reverse: bool,
     pub unlocked: bool,
     pub group_anchor: i32,
+    pub central_position: bool,
+    pub app_gap: i32,
     pub anchors: [i32; 2],
 }
-impl Default for Layout { fn default()->Self {Self{individual:false,vertical:false,icons:true,reverse:false,unlocked:true,group_anchor:-1,anchors:[-1;2]}} }
+impl Default for Layout { fn default()->Self {Self{individual:false,vertical:false,icons:true,reverse:false,unlocked:true,group_anchor:-1,central_position:false,app_gap:-1,anchors:[-1;2]}} }
 impl Layout {
-    pub fn normalized(mut self) -> Self { self.group_anchor=valid_anchor(self.group_anchor); self.anchors=self.anchors.map(valid_anchor); self }
+    pub fn normalized(mut self) -> Self { self.group_anchor=valid_anchor(self.group_anchor); self.app_gap=valid_anchor(self.app_gap); self.anchors=self.anchors.map(valid_anchor); self }
     pub fn after_batteryhub(&mut self) { self.group_anchor=4095; self.anchors=[4095;2]; }
     pub fn order(self) -> [usize;2] { if self.reverse {[1,0]} else {[0,1]} }
     pub fn stacked(self) -> bool { self.vertical && !self.individual }
-    pub fn reset_position(&mut self) { self.group_anchor=-1; self.anchors=[-1;2]; self.reverse=false; self.unlocked=true; }
+    pub fn reset_position(&mut self) { self.group_anchor=-1; self.app_gap=-1; self.anchors=[-1;2]; self.reverse=false; self.unlocked=true; }
     pub fn group_drop(&mut self, raw:usize) -> bool {
         if !self.unlocked || self.individual || raw>=4096 {return false;}
         self.group_anchor=raw as i32; true

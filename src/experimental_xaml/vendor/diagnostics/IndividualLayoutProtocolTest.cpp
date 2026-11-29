@@ -80,7 +80,12 @@ int main() {
     frame->itemAnchors[1] = 2;
     frame->flags = 0;
     if (!ValidSlot({100, 100, 120, 110}, *frame) || ValidSlot({100, 100, 150, 110}, *frame)) return 6;
+    frame->flags = 16u;
+    if (!ValidFrame(*frame) || !ValidSlot({100, 100, 120, 110}, *frame) ||
+        ValidSlot({100, 100, 121, 110}, *frame)) return 7;
+    frame->flags = 32u;
+    if (ValidFrame(*frame)) return 8;
 
-    std::puts("PASS: inactive mapping recovery, keyed Individual frames, module input, committed-slot transitions, and validation");
+    std::puts("PASS: centered and Individual frames, module input, committed-slot transitions, and validation");
     return 0;
 }

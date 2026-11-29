@@ -39,11 +39,13 @@ std::int32_t bhx_publisher_publish(void* value, std::uint32_t const* pixels,
                                   widget_bridge::Rect const* rects, std::uint64_t const* ids,
                                   std::int32_t const* anchors, std::uint32_t count, std::int32_t individual,
                                   std::int32_t light, std::int32_t hover,
-                                  std::int32_t locked, std::int32_t desiredColumn) noexcept {
+                                  std::int32_t locked, std::int32_t desiredColumn,
+                                  std::int32_t centralPosition) noexcept {
     auto* publisher = static_cast<widget_bridge::Publisher*>(value);
     return publisher && publisher->Publish(reinterpret_cast<DWORD const*>(pixels), width, height, dpi,
                                            rects, ids, anchors, count, individual != 0,
-                                           light != 0, hover != 0, locked != 0, desiredColumn);
+                                           light != 0, hover != 0, locked != 0, desiredColumn,
+                                           centralPosition != 0);
 }
 
 std::int32_t bhx_publisher_state(void* value) noexcept {

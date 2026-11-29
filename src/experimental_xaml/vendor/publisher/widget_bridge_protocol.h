@@ -119,7 +119,7 @@ struct SharedSurface {
     std::uint32_t heightPx;
     std::uint32_t itemCount;
     std::uint32_t pixelBytes;
-    std::uint32_t flags; // bit 0: light; bit 1: hover; bit 2: locked; bit 3: Individual XAML modules
+    std::uint32_t flags; // bits 0-3: theme/hover/lock/individual; bit 4: centered slot
     std::int32_t desiredGridColumn; // -1 is the default; <=-2 encodes before a Grid column
     Rect itemRects[kMaxItems];
     std::uint64_t itemIds[kMaxItems]; // stable FNV-1a IDs derived from device keys; zero is a non-device item
@@ -154,7 +154,7 @@ inline bool ValidRect(Rect const& rect, std::uint32_t width, std::uint32_t heigh
 inline bool ValidFrame(SharedSurface const& surface) noexcept {
     if (surface.magic != kMagic || surface.version != kVersion ||
         !surface.sessionId ||
-        (surface.flags & ~15u) != 0 || surface.desiredGridColumn < kMinGridAnchor ||
+        (surface.flags & ~31u) != 0 || surface.desiredGridColumn < kMinGridAnchor ||
         surface.desiredGridColumn >= static_cast<int>(kMaxGridColumns) ||
         !ValidSurface(surface.widthPx, surface.heightPx, surface.pixelBytes,
                       surface.itemCount, surface.dpi)) return false;
@@ -175,7 +175,7 @@ inline bool ValidSlot(Rect const& rect, std::uint32_t widthPx, std::uint32_t hei
 }
 
 inline bool ValidSlot(Rect const& rect, SharedSurface const& surface) noexcept {
-    if (!(surface.flags & 8u)) return ValidSlot(rect, surface.widthPx, surface.heightPx);
+    if (!(surface.flags & 8u) || (surface.flags & 16u)) return ValidSlot(rect, surface.widthPx, surface.heightPx);
     const auto width = static_cast<std::int64_t>(rect.right) - rect.left;
     const auto height = static_cast<std::int64_t>(rect.bottom) - rect.top;
     std::uint64_t moduleWidth = 0;

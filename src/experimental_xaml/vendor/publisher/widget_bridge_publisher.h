@@ -22,7 +22,8 @@ public:
     bool Publish(DWORD const* bgra, std::uint32_t width, std::uint32_t height,
                  std::uint32_t dpi, Rect const* itemRects, std::uint64_t const* itemIds,
                  std::int32_t const* itemAnchors, std::uint32_t itemCount, bool individual,
-                 bool lightTheme, bool hover, bool positionLocked, std::int32_t desiredGridColumn) noexcept;
+                 bool lightTheme, bool hover, bool positionLocked, std::int32_t desiredGridColumn,
+                 bool centralPosition) noexcept;
     bool ReadReadySlot(RECT& screenRect) const noexcept;
     IntegrationState State() const noexcept;
     bool IsStarted() const noexcept { return m_surface != nullptr; }

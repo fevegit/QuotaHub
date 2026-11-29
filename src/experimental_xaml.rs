@@ -34,6 +34,7 @@ unsafe extern "C" {
         hover: i32,
         locked: i32,
         desired_column: i32,
+        central_position: i32,
     ) -> i32;
     fn bhx_publisher_ready_slot(value: *mut c_void, rect: *mut Rect) -> i32;
 }
@@ -71,6 +72,7 @@ impl Publisher {
         hover: bool,
         locked: bool,
         desired_column: i32,
+        central_position: bool,
     ) -> bool {
         if self.0.is_null()
             || width == 0
@@ -97,6 +99,7 @@ impl Publisher {
                 i32::from(hover),
                 i32::from(locked),
                 desired_column,
+                i32::from(central_position),
             ) != 0
         }
     }
