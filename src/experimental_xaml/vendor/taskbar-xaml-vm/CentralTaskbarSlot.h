@@ -116,14 +116,25 @@ public:
                 RestoreReservation();
                 m_widget.Visibility(Visibility::Collapsed);
             } else if (m_previewGap < 0 && m_preferredGap < 0) {
-                const double left = (m_rootGrid.ActualWidth() - width) / 2.0;
+                const auto peer = PeerWidget();
+                const double peerWidth = peer ? (peer.ActualWidth() > 0 ? peer.ActualWidth() : peer.Width()) : 0.0;
+                const bool paired = peer && std::isfinite(peerWidth) && peerWidth > 0;
+                const bool selfBattery = IsBatteryWidget(m_widget);
+                const double groupWidth = width + (paired ? peerWidth : 0.0);
+                const double groupLeft = (m_rootGrid.ActualWidth() - groupWidth) / 2.0;
+                const double left = paired && !selfBattery ? groupLeft + peerWidth : groupLeft;
+                const double reservationWidth = paired && selfBattery ? groupWidth : width;
                 if (left < 0 || left + width > m_rootGrid.ActualWidth()) {
                     RestoreReservation();
                     m_widget.Visibility(Visibility::Collapsed);
                 } else {
                     m_widget.Visibility(Visibility::Visible);
                     const bool rtl = m_repeater.FlowDirection() == FlowDirection::RightToLeft;
-                    if (!rtl && !buttons.empty()) {
+                    if (paired && !selfBattery) {
+                        // BatteryHub owns the one shared task-button reservation. QuotaHub
+                        // still positions its own surface from measured peer geometry.
+                        RestoreReservation();
+                    } else if (!rtl && !buttons.empty()) {
                         std::int32_t gap = static_cast<std::int32_t>(buttons.size());
                         double displacedFrom = 0;
                         const auto reservedIndex = std::find(buttons.begin(), buttons.end(), m_reservedButton);
@@ -143,14 +154,18 @@ public:
                         }
                         if (gap < static_cast<std::int32_t>(buttons.size())) {
                             auto anchor = buttons[gap == 0 ? 0 : gap - 1];
-                            const double added = left + width - displacedFrom;
+                            const double added = groupLeft + reservationWidth - displacedFrom;
                             if (added > 0 && (m_reservedButton != anchor || m_reservedGap != gap ||
-                                std::abs(m_reservationAdded - added) > 0.25)) {
+                                std::abs(m_reservationAdded - added) > 0.25 || !ReservationMatches(anchor))) {
                                 if (m_reservedButton != anchor || m_reservedGap != gap) RestoreReservation();
                                 if (!m_reservedButton) {
                                     m_reservedButton = anchor;
                                     m_originalMargin = anchor.Margin();
                                     m_reservedGap = gap;
+                                } else if (!ReservationMatches(anchor)) {
+                                    // Rebase after the peer relinquishes its previous single-widget
+                                    // reservation during a live join/leave transition.
+                                    m_originalMargin = anchor.Margin();
                                 }
                                 auto margin = m_originalMargin;
                                 if (gap == 0) margin.Left += added;
@@ -255,6 +270,44 @@ public:
     }
 
 private:
+    static bool IsBatteryWidget(winrt::Windows::UI::Xaml::FrameworkElement const& element) noexcept {
+        try {
+            const auto name = element.Name();
+            return name == L"BatteryHubTaskbarPrototype" || name == L"BatteryHubCentralIndividual";
+        } catch (...) { return false; }
+    }
+    static bool IsQuotaWidget(winrt::Windows::UI::Xaml::FrameworkElement const& element) noexcept {
+        try {
+            const auto name = element.Name();
+            return name == L"QuotaHubTaskbarPrototype" || name == L"QuotaHubCentralIndividual";
+        } catch (...) { return false; }
+    }
+    winrt::Windows::UI::Xaml::FrameworkElement PeerWidget() const noexcept {
+        using namespace winrt::Windows::UI::Xaml;
+        FrameworkElement peer{ nullptr };
+        try {
+            if (!m_rootGrid) return peer;
+            const bool selfBattery = IsBatteryWidget(m_widget);
+            for (auto const& child : m_rootGrid.Children()) {
+                auto element = child.try_as<FrameworkElement>();
+                if (!element || element == m_widget || element.Visibility() != Visibility::Visible) continue;
+                if ((selfBattery && IsQuotaWidget(element)) || (!selfBattery && IsBatteryWidget(element))) {
+                    peer = element;
+                    break;
+                }
+            }
+        } catch (...) { return nullptr; }
+        return peer;
+    }
+    bool ReservationMatches(winrt::Windows::UI::Xaml::FrameworkElement const& anchor) const noexcept {
+        if (!m_reservedButton || m_reservedButton != anchor) return false;
+        try {
+            const auto actual = anchor.Margin();
+            const auto expectedLeft = m_originalMargin.Left + (m_reservedGap == 0 ? m_reservationAdded : 0.0);
+            const auto expectedRight = m_originalMargin.Right + (m_reservedGap == 0 ? 0.0 : m_reservationAdded);
+            return std::abs(actual.Left - expectedLeft) <= 0.25 && std::abs(actual.Right - expectedRight) <= 0.25;
+        } catch (...) { return false; }
+    }
     std::vector<winrt::Windows::UI::Xaml::FrameworkElement> Buttons() const {
         using namespace winrt::Windows::UI::Xaml::Media;
         std::vector<winrt::Windows::UI::Xaml::FrameworkElement> result;

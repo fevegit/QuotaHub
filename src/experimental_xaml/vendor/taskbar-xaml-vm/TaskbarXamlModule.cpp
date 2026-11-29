@@ -239,7 +239,7 @@ HRESULT AttachFromAbi(void* trayAbi, BOOL primaryHorizontalTaskbar, wchar_t cons
 FrameworkElement MakePreviewWidget() {
     g_surfaceView = std::make_unique<quotahub::xaml::WidgetSurfaceView>();
     auto widget = g_surfaceView->Root();
-    widget.Name(L"BatteryHubQuotaHubTaskbarPrototype");
+    widget.Name(L"QuotaHubTaskbarPrototype");
     widget.Width(130.0);
     widget.Height(40.0);
     widget.VerticalAlignment(VerticalAlignment::Center);
