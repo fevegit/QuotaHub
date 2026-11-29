@@ -6,7 +6,10 @@ param(
     [Parameter(Mandatory)][ValidatePattern('^[a-fA-F0-9]{64}$')][string]$ExpectedSha256,
     [string]$CurrentVersion,
     [ValidateSet('tray','native-preview')][string]$Channel,
-    [switch]$VerifyOnly
+    [switch]$VerifyOnly,
+    [switch]$Activate,
+    [string]$InstallRoot,
+    [int]$ProcessId
 )
 $ErrorActionPreference = 'Stop'
 $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
@@ -46,12 +49,19 @@ if (Test-Path -LiteralPath $localIdentity -PathType Leaf) {
     $CurrentVersion = $local.version; $Channel = $local.channel
 } elseif (-not $CurrentVersion -or -not $Channel) { throw 'Development verification requires -CurrentVersion and -Channel.' }
 $current = Read-Version $CurrentVersion
+$installPath = $null
+if ($Activate) {
+    if (-not $InstallRoot -or $ProcessId -le 0) { throw 'Activation requires the exact install root and current process ID.' }
+    $installPath = [IO.Path]::GetFullPath($InstallRoot)
+    if (-not (Test-Path -LiteralPath $installPath -PathType Container) -or -not (Test-Path -LiteralPath (Join-Path $installPath 'QuotaHub.exe') -PathType Leaf)) { throw 'The selected QuotaHub installation was not found.' }
+    if ((Get-Item -LiteralPath $installPath).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'The installation root is a reparse point.' }
+}
 $path = (Resolve-Path -LiteralPath $Package).ProviderPath
 if ([IO.Path]::GetExtension($path) -ine '.zip') { throw 'Only portable ZIP packages are supported.' }
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-$files = @('QuotaHub.exe','quotahub.ico','LICENSE','README.md','USER-README.txt','QuotaHub-source.zip','package.json','Start-QuotaHub-Ready.ps1','Set-QuotaHub-Startup.ps1','Stop-QuotaHub-Xaml.ps1','Prepare-QuotaHub-Update.ps1','scripts/Resolve-Codex.ps1')
-if ($Channel -eq 'native-preview') { $files += @('target/xaml-preview/candidate/run/QuotaHub-Xaml.exe','Enable-QuotaHub-NativePreview.ps1','scripts/Get-QuotaHubSymbols.ps1','target/xaml-preview/candidate/host/QuotaHubTaskbarHostTest.exe','target/xaml-preview/candidate/host/QuotaHubExplorerXamlAdapter.dll') }
+$files = @('QuotaHub.exe','QuotaHubUpdater.exe','quotahub.ico','LICENSE','README.md','USER-README.txt','QuotaHub-source.zip','package.json','Start-QuotaHub-Ready.ps1','Set-QuotaHub-Startup.ps1','Stop-QuotaHub-Xaml.ps1','Prepare-QuotaHub-Update.ps1','scripts/Resolve-Codex.ps1','target/xaml-preview/candidate/run/QuotaHub-Xaml.exe')
+if ($Channel -eq 'native-preview') { $files += @('Enable-QuotaHub-NativePreview.ps1','scripts/Get-QuotaHubSymbols.ps1','target/xaml-preview/candidate/host/QuotaHubTaskbarHostTest.exe','target/xaml-preview/candidate/host/QuotaHubExplorerXamlAdapter.dll') }
 $allowed = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 $directories = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 [void]$directories.Add('QuotaHub/')
@@ -124,9 +134,20 @@ try {
         try { Read-BoundedEntry $entry $outputStream } finally { $outputStream.Dispose() }
     }
     $complete = $true
-    Write-Host "PASS: Staged $next ($Channel). Existing installation, settings and processes unchanged."
+    if ($Activate) { Write-Host "PASS: Staged $next ($Channel) after signature/hash checks. The detached updater will manage shutdown and activation." }
+    else { Write-Host "PASS: Staged $next ($Channel). Existing installation, settings and processes unchanged." }
     Write-Host "Candidate: $(Join-Path $stage 'QuotaHub')"
-    Write-Host 'No launch or shortcut changes. Review the candidate before switching manually.'
+    if ($Activate) {
+        $payload = Join-Path $stage 'QuotaHub'
+        $updater = Join-Path $payload 'QuotaHubUpdater.exe'
+        if (-not (Test-Path -LiteralPath $updater -PathType Leaf)) { throw 'Verified update is missing its detached updater.' }
+        $arguments = @('--apply', ('"' + $payload + '"'), ('"' + $installPath + '"'), [string]$ProcessId)
+        $updateProcess = Start-Process -FilePath $updater -ArgumentList $arguments -WorkingDirectory ([IO.Path]::GetTempPath()) -WindowStyle Hidden -PassThru
+        if ($updateProcess.WaitForExit(1200)) { throw "Detached updater exited before handoff (code $($updateProcess.ExitCode))." }
+        Write-Host 'PASS: Detached updater started. QuotaHub will close itself after this operation returns.'
+    } else {
+        Write-Host 'No launch or shortcut changes. Review the candidate before switching manually.'
+    }
 } finally {
     if ($zip) { $zip.Dispose() }; if ($stream) { $stream.Dispose() }
     if ($stage -and -not $complete) { Remove-Item -LiteralPath $stage -Recurse -Force }

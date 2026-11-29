@@ -8,12 +8,25 @@ mod win_privilege;
 #[cfg(windows)]
 fn main() {
     use std::{os::windows::process::CommandExt, path::PathBuf, process::{Command, Stdio}};
+    let args: Vec<_> = std::env::args_os().collect();
+    let health_mode = args.iter().any(|a| a == "--update-health-check");
+    if !health_mode && !args.iter().any(|a| a == "--stop") {
+        if let Err(error) = quotahub::update::recover_interrupted_update() {
+            use windows::{core::HSTRING, Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK}};
+            unsafe { let _ = MessageBoxW(None, &HSTRING::from(format!("QuotaHub update recovery failed:\n\n{error}")), &HSTRING::from("QuotaHub"), MB_OK | MB_ICONERROR); }
+            std::process::exit(5);
+        }
+    }
     let Ok(exe) = std::env::current_exe() else { return; };
     let Some(root) = exe.parent() else { return; };
     let app = root.join("target/xaml-preview/candidate/run/QuotaHub-Xaml.exe");
     if !app.is_file() { return; }
     let mut launch = Command::new(&app);
     launch.current_dir(app.parent().unwrap_or(root));
+    launch.env("QUOTAHUB_INSTALL_ROOT", root);
+    if let Some(pair) = args.windows(2).find(|pair| pair[0] == "--update-health-check") {
+        launch.args(["--update-health-check", pair[1].to_string_lossy().as_ref()]);
+    }
     if std::env::args().any(|arg| arg == "--stop") {
         let code = launch.arg("--stop").status().ok().and_then(|s| s.code()).unwrap_or(1);
         std::process::exit(code);

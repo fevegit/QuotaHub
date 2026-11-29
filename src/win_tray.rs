@@ -9,6 +9,7 @@ use windows::{core::{w, PCWSTR}, Win32::{
     System::{LibraryLoader::GetModuleHandleW, Threading::CreateMutexW},
     UI::{HiDpi::{GetDpiForSystem, GetSystemMetricsForDpi, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2},
         Shell::{Shell_NotifyIconW, NOTIFYICONDATAW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIF_SHOWTIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIF_INFO, NIIF_INFO, NIIF_WARNING, NOTIFY_ICON_INFOTIP_FLAGS},
+    Controls::Dialogs::{GetOpenFileNameW, OPENFILENAMEW, OFN_FILEMUSTEXIST, OFN_PATHMUSTEXIST},
         WindowsAndMessaging::*}}};
 
 static MENU_OPEN: std::sync::atomic::AtomicBool=std::sync::atomic::AtomicBool::new(false);
@@ -16,6 +17,7 @@ const WM_TRAY: u32 = WM_APP + 1;
 const TIMER: usize = 1;
 const NOTIFY_UID:u32=103;
 const NOTIFY_TIMER:usize=33;
+const WM_UPDATE_PREPARED:u32=WM_APP+31;
 const UIDS: [u32; 2] = [101, 102];
 struct App {
     exe: Option<PathBuf>,
@@ -287,20 +289,95 @@ fn menu(hwnd: HWND) {
             sub(&mut art,menu,h,"History",g::HISTORY);
         }
         if let Ok(h)=CreatePopupMenu(){add(&mut art,h,70,"English",check(settings.language==Language::English),g::INFO);add(&mut art,h,71,"Español",check(settings.language==Language::Spanish),g::INFO);sub(&mut art,menu,h,"Language",g::SETTINGS);}
-        sep(menu);add(&mut art,menu,66,"Settings...",MF_ENABLED,g::SETTINGS);add(&mut art,menu,3,"Exit QuotaHub",MF_ENABLED,g::EXIT);
+        sep(menu);add(&mut art,menu,66,"Settings...",MF_ENABLED,g::SETTINGS);add(&mut art,menu,68,"Install signed local update...",MF_ENABLED,g::INFO);add(&mut art,menu,3,"Exit QuotaHub",MF_ENABLED,g::EXIT);
         let mut pt=POINT::default();let _=GetCursorPos(&mut pt);let _=SetForegroundWindow(hwnd);
         m::set_menu_theme(hwnd,dark);
         let modern=m::ModernMenu::apply(menu,&art,hwnd,dark);
         let cmd=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_RIGHTBUTTON|TPM_BOTTOMALIGN,pt.x,pt.y,None,hwnd,None);
         let _=DestroyMenu(menu);drop(modern);drop(art);MENU_OPEN.store(false,std::sync::atomic::Ordering::Relaxed);
         let _=PostMessageW(Some(hwnd),WM_NULL,WPARAM(0),LPARAM(0));
-        match cmd.0 {67=>open_usage(hwnd),1=>show_panel(hwnd),2=>with_app(|a|{a.next=Instant::now();a.tick(hwnd);}),3=>{let _=DestroyWindow(hwnd);},30=>{if MessageBoxW(Some(hwnd),&windows::core::HSTRING::from(tr("Delete local history for all QuotaHub accounts?")),w!("QuotaHub"),MB_YESNO|MB_ICONQUESTION)==IDYES{with_app(|a|a.change_setting(hwnd,30));}},66=>{crate::win_panel::show_settings(hwnd);with_app(|a|a.update_panel());},60..=65=>{let n=(cmd.0-60)as usize;crate::win_panel::show_tab(hwnd,n/3,n%3);with_app(|a|a.update_panel());},10..=15|20..=24|25..=27|40..=52|70..=71|100..=131=>with_app(|a|a.change_setting(hwnd,cmd.0 as u32)),_=>{}}
+        match cmd.0 {67=>open_usage(hwnd),68=>install_local_update(hwnd),1=>show_panel(hwnd),2=>with_app(|a|{a.next=Instant::now();a.tick(hwnd);}),3=>{let _=DestroyWindow(hwnd);},30=>{if MessageBoxW(Some(hwnd),&windows::core::HSTRING::from(tr("Delete local history for all QuotaHub accounts?")),w!("QuotaHub"),MB_YESNO|MB_ICONQUESTION)==IDYES{with_app(|a|a.change_setting(hwnd,30));}},66=>{crate::win_panel::show_settings(hwnd);with_app(|a|a.update_panel());},60..=65=>{let n=(cmd.0-60)as usize;crate::win_panel::show_tab(hwnd,n/3,n%3);with_app(|a|a.update_panel());},10..=15|20..=24|25..=27|40..=52|70..=71|100..=131=>with_app(|a|a.change_setting(hwnd,cmd.0 as u32)),_=>{}}
     }
 }
+
+fn browse_update_manifest(owner: HWND) -> Option<PathBuf> {
+    let filter: Vec<u16> = "QuotaHub signed update manifest\0*.manifest\0All files\0*.*\0\0".encode_utf16().collect();
+    let title = windows::core::HSTRING::from("Select a signed QuotaHub update manifest");
+    let mut file = vec![0u16; 32768];
+    let mut ofn = OPENFILENAMEW {
+        lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
+        hwndOwner: owner,
+        lpstrFilter: PCWSTR(filter.as_ptr()),
+        lpstrFile: windows::core::PWSTR(file.as_mut_ptr()),
+        nMaxFile: file.len() as u32,
+        lpstrTitle: PCWSTR(title.as_ptr()),
+        Flags: OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST,
+        ..Default::default()
+    };
+    if !unsafe { GetOpenFileNameW(&mut ofn) }.as_bool() { return None; }
+    let end = file.iter().position(|c| *c == 0).unwrap_or(file.len());
+    Some(PathBuf::from(String::from_utf16_lossy(&file[..end])))
+}
+
+fn install_local_update(hwnd: HWND) {
+    let Some(manifest) = browse_update_manifest(hwnd) else { return; };
+    let install_root = std::env::var_os("QUOTAHUB_INSTALL_ROOT").map(PathBuf::from)
+        .filter(|p| p.is_absolute() && p.join("QuotaHub.exe").is_file())
+        .or_else(|| std::env::current_exe().ok()?.ancestors().find(|p| p.join("QuotaHub.exe").is_file() && p.join("package.json").is_file()).map(PathBuf::from));
+    let Some(install_root) = install_root else {
+        unsafe { let _ = MessageBoxW(Some(hwnd), &windows::core::HSTRING::from("Could not resolve the installed QuotaHub folder. The update was not applied."), w!("QuotaHub update"), MB_OK | MB_ICONWARNING); }
+        return;
+    };
+    let Some(system_root) = std::env::var_os("SystemRoot").map(PathBuf::from).filter(|p| p.is_absolute()) else { return; };
+    let powershell = system_root.join("System32/WindowsPowerShell/v1.0/powershell.exe");
+    let script = install_root.join("Prepare-QuotaHub-Update.ps1");
+    if !script.is_file() || !powershell.is_file() {
+        unsafe { let _ = MessageBoxW(Some(hwnd), &windows::core::HSTRING::from("This installation does not contain the signed updater components. Reinstall from a current QuotaHub package."), w!("QuotaHub update"), MB_OK | MB_ICONWARNING); }
+        return;
+    }
+    let owner = hwnd.0 as usize;
+    std::thread::spawn(move || {
+        use std::os::windows::process::CommandExt;
+        let result = (|| -> Result<(), String> {
+            let verified = quotahub::update::verify_local_manifest(&manifest)?;
+            let prompt = windows::core::HSTRING::from(format!("Verified QuotaHub {} ({})\nSHA-256: {}\n\nQuotaHub will close safely while the update is activated. Continue?", verified.version, verified.channel, verified.sha256));
+            let answer = unsafe { MessageBoxW(Some(HWND(owner as *mut _)), &prompt, w!("QuotaHub update"), MB_YESNO | MB_ICONQUESTION) };
+            if answer != IDYES { return Err("cancelled by user".into()); }
+            let output = std::process::Command::new(powershell)
+                .args(["-NoProfile", "-NonInteractive", "-File"])
+                .arg(script)
+                .args(["-Package"])
+                .arg(&verified.path)
+                .args(["-ExpectedSha256", &verified.sha256, "-Activate", "-InstallRoot"])
+                .arg(&install_root)
+                .args(["-ProcessId", &std::process::id().to_string()])
+                .creation_flags(0x08000000).output().map_err(|e| format!("could not run update preparation: {e}"))?;
+            if !output.status.success() {
+                let detail = String::from_utf8_lossy(&output.stderr);
+                return Err(if detail.trim().is_empty() { "package validation or staging failed".into() } else { detail.chars().take(1200).collect() });
+            }
+            Ok(())
+        })();
+        let ptr = Box::into_raw(Box::new(result));
+        unsafe { let _ = PostMessageW(Some(HWND(owner as *mut _)), WM_UPDATE_PREPARED, WPARAM(0), LPARAM(ptr as isize)); }
+    });
+}
+
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let explorer_restarted = APP.with(|a| a.try_borrow().ok().is_some_and(|a| a.as_ref().is_some_and(|a| a.taskbar_created != 0 && a.taskbar_created == msg)));
     if explorer_restarted { with_app(|a| a.sync_icons(hwnd)); return LRESULT(0); }
     match msg {
+        WM_UPDATE_PREPARED => {
+            if lp.0 != 0 {
+                let result = unsafe { *Box::from_raw(lp.0 as *mut Result<(), String>) };
+                match result {
+                    Ok(()) => { unsafe { let _ = MessageBoxW(Some(hwnd), &windows::core::HSTRING::from("The signed package is staged. QuotaHub is closing so the detached updater can safely activate it."), w!("QuotaHub update"), MB_OK | MB_ICONINFORMATION); let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)); } }
+                    Err(error) if error == "cancelled by user" => {}
+                    Err(error) => { unsafe { let _ = MessageBoxW(Some(hwnd), &windows::core::HSTRING::from(format!("Update was not started:\n\n{error}")), w!("QuotaHub update"), MB_OK | MB_ICONWARNING); } }
+                }
+            }
+            LRESULT(0)
+        }
         WM_MEASUREITEM if crate::win_menu::measure_menu_item(lp) => LRESULT(1),
         WM_DRAWITEM if crate::win_menu::draw_menu_item(lp) => LRESULT(1),
         crate::win_panel::MANAGE_USAGE => {open_usage(hwnd); LRESULT(0)}
@@ -356,6 +433,9 @@ pub fn run() {
         let Ok(hwnd) = CreateWindowExW(WS_EX_TOOLWINDOW, class, w!("QuotaHub"), WS_POPUP, 0, 0, 0, 0, None, None, Some(hinst.into()), None) else { let _ = CloseHandle(mutex); return; };
         APP.with(|a| *a.borrow_mut() = Some(App::new(RegisterWindowMessageW(w!("TaskbarCreated")))));
         with_app(|a| { a.sync_icons(hwnd); a.tick(hwnd); });
+        let health_marker = std::env::args_os().collect::<Vec<_>>().windows(2)
+            .find(|pair| pair[0] == "--update-health-check").map(|pair| PathBuf::from(&pair[1]));
+        if let Some(marker) = health_marker { let _ = quotahub::update::record_startup_health(&marker); }
         SetTimer(Some(hwnd), TIMER, 1000, None);
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).0 > 0 { let _ = TranslateMessage(&msg); DispatchMessageW(&msg); }

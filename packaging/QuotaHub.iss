@@ -1,8 +1,8 @@
-; Windows x64 notification-area preview. Build from the release staging directory.
+; Windows x64 package. Native preview builds include the adapter and tray fallback.
 [Setup]
 AppId=QuotaHub.Community.Preview
 AppName=QuotaHub
-AppVersion=0.42.0
+AppVersion=0.43.0
 DefaultDirName={localappdata}\Programs\QuotaHub
 DefaultGroupName=QuotaHub
 DisableProgramGroupPage=yes
@@ -14,7 +14,7 @@ AppMutex=Local\QuotaHub.Tray.Preview,Local\QuotaHub.Experimental.TaskbarXaml.Ser
 CloseApplications=no
 RestartApplications=no
 OutputDir=.
-OutputBaseFilename=QuotaHub-0.42.0-windows-x64-setup
+OutputBaseFilename=QuotaHub-0.43.0-windows-x64-setup
 SetupIconFile=QuotaHub\quotahub.ico
 UninstallDisplayIcon={app}\QuotaHub.exe
 LicenseFile=QuotaHub\LICENSE

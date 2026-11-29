@@ -14,6 +14,15 @@
 #[cfg(all(windows, feature="experimental-xaml"))] mod win_xaml;
 #[cfg(windows)] mod win_privilege;
 #[cfg(windows)] fn main() {
+    let args: Vec<_> = std::env::args_os().collect();
+    let health_mode = args.iter().any(|a| a == "--update-health-check");
+    if !health_mode && !args.iter().any(|a| a == "--stop") {
+        if let Err(error) = quotahub::update::recover_interrupted_update() {
+            use windows::{core::HSTRING, Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK}};
+            unsafe { let _ = MessageBoxW(None, &HSTRING::from(format!("QuotaHub update recovery failed:\n\n{error}")), &HSTRING::from("QuotaHub"), MB_OK | MB_ICONERROR); }
+            std::process::exit(5);
+        }
+    }
     if !std::env::args().any(|a| a == "--stop") && !win_privilege::normal_token() {
         win_privilege::warn();
         std::process::exit(4);

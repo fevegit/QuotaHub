@@ -16,7 +16,10 @@ fn main() {
         .unwrap();
     let key = root.join("release-signing.pub");
     println!("cargo:rerun-if-changed={}", key.display());
-    if let Ok(hex) = std::fs::read_to_string(&key) {
+    println!("cargo:rerun-if-env-changed=QUOTAHUB_RELEASE_KEY");
+    let file_key = std::fs::read_to_string(&key).ok().filter(|value| !value.trim().is_empty());
+    let env_key = std::env::var("QUOTAHUB_RELEASE_KEY").ok();
+    if let Some(hex) = file_key.or(env_key) {
         let hex = hex.trim();
         assert!(
             hex.len() == 128 && hex.chars().all(|c| c.is_ascii_hexdigit()),

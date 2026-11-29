@@ -3,11 +3,10 @@
 param([string]$OutputDirectory, [string]$InnoCompiler, [switch]$NativePreview, [string]$PdbPath)
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
-$version = '0.42.0'
+$version = '0.43.0'
 $target = 'x86_64-pc-windows-msvc'
 $suffix = if ($NativePreview) { '-native-preview' } else { '' }
 if ($NativePreview) {
-    if ($InnoCompiler) { throw 'Native preview is portable only; the installer remains tray-only.' }
     if (-not $PdbPath) { throw 'Native preview requires an explicit matching local -PdbPath.' }
     $PdbPath = (Resolve-Path -LiteralPath $PdbPath).Path
     if ((Get-FileHash -LiteralPath $PdbPath -Algorithm SHA256).Hash -ne '8931A245D372B301976135B6FEDAD2B6C26F3DD4DBA10E9E9BFAD3BEA45C108D') { throw 'PDB hash mismatch.' }
@@ -21,7 +20,7 @@ if ($InnoCompiler) {
 }
 Push-Location -LiteralPath $root
 try {
-    # Native mode is explicitly requested; normal installer stays tray-only.
+    # Native mode is explicitly requested; its installer includes the native payload and tray fallback.
     $features = @()
     if ($NativePreview) { $features += @("--features", "experimental-xaml") }
     cargo test --target $target @features
@@ -33,6 +32,10 @@ try {
     $scripts = Join-Path $payload 'scripts'
     New-Item -ItemType Directory -Path $scripts -Force | Out-Null
     Copy-Item -LiteralPath (Join-Path $bin 'quotahub-launcher.exe') -Destination (Join-Path $payload 'QuotaHub.exe')
+    Copy-Item -LiteralPath (Join-Path $bin 'quotahub-updater.exe') -Destination (Join-Path $payload 'QuotaHubUpdater.exe')
+    $run = Join-Path $payload 'target\xaml-preview\candidate\run'
+    New-Item -ItemType Directory -Path $run -Force | Out-Null
+    Copy-Item -LiteralPath (Join-Path $bin 'quotahub.exe') -Destination (Join-Path $run 'QuotaHub-Xaml.exe')
     Copy-Item -LiteralPath (Join-Path $root 'res\quotahub.ico') -Destination $payload
     foreach ($name in @('LICENSE','README.md','Start-QuotaHub-Ready.ps1','Set-QuotaHub-Startup.ps1','Stop-QuotaHub-Xaml.ps1','Prepare-QuotaHub-Update.ps1')) {
         Copy-Item -LiteralPath (Join-Path $root $name) -Destination $payload
@@ -40,9 +43,6 @@ try {
     Copy-Item -LiteralPath (Join-Path $root 'scripts\Resolve-Codex.ps1') -Destination $scripts
     Copy-Item -LiteralPath (Join-Path $root 'packaging\USER-README.txt') -Destination $payload
     if ($NativePreview) {
-        $run = Join-Path $payload 'target\xaml-preview\candidate\run'
-        New-Item -ItemType Directory -Path $run -Force | Out-Null
-        Copy-Item -LiteralPath (Join-Path $bin 'quotahub.exe') -Destination (Join-Path $run 'QuotaHub-Xaml.exe')
         Copy-Item -LiteralPath (Join-Path $root 'scripts\Get-QuotaHubSymbols.ps1') -Destination $scripts
         $hostStage = Join-Path $out 'native-build'
         & "$root\scripts\Build-ExperimentalXaml.ps1" -PdbPath $PdbPath -OutputDirectory $hostStage
