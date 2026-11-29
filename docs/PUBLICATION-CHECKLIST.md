@@ -1,20 +1,13 @@
 # Human review before publication
 
-- Choose the official GitHub owner/name, maintainers, and a private security
-  contact. No remote is configured in this preparation repository.
-- Review the complete source history snapshot, BatteryHub attribution, GPL
-  notices, generated source archive, and issue templates.
-- Recheck dependency and license audits. Enable repository secret scanning and
-  push protection after creating the public repository.
-- Configure immutable release trust before enabling any remote updater. QuotaHub
-  has no release endpoint, signing key, or remote updater enabled yet.
-- Build the tray installer with a trusted local Inno Setup compiler; that tool
-  was not present in this environment. Check `docs/INSTALLER-DISTRIBUTION.md`.
-- Run the native XAML adapter on the exact supported Windows build, including
-  Grouped/Individual layouts, DPI, positions, lock, startup, and failure
-  recovery. Do not broaden its exact Explorer/PDB gates from static review.
-- Test coexistence with BatteryHub in both start/exit orders on the target PC.
-- Measure idle/interacting CPU, working/private memory, and write frequency on
-  the target PC. No comparable live benchmark was run in this pass.
-- Review the draft-release workflow and release notes. It was not dispatched;
-  nothing was uploaded or published.
+- Choose the official GitHub owner/name, maintainers, and private security contact. No remote is configured in this preparation repository.
+- Review source history, BatteryHub attribution, GPL notices, source archive and issue templates.
+- Recheck dependency/license audits and enable secret scanning/push protection after repository setup.
+- QuotaHub Inno Setup 6.7.3 tray installer and portable ZIP are built under `artifacts/QuotaHub-0.42.0-clean-with-setup/`; they were not executed. Installer channel is tray-only.
+- QuotaHub native preview remains separate. Do not stage symbols while its native host is active. Its current active processes blocked the approved symbol staging guard; exact PDB staging and package build remain pending.
+- QuotaHub release authentication/rollback is not complete: current offline ZIP staging accepts an externally supplied SHA-256 but no publisher signature and does not switch/rollback an installation. Keep remote release access off.
+- Complete the security audit and resolve/accept chrono's maintenance risk before stable release.
+- Run controlled native-XAML checks on the exact supported Windows build, including Grouped/Individual layout, DPI, central placement, lock, startup and failure recovery. Do not broaden exact Explorer/PDB gates from static review.
+- Test QuotaHub/BatteryHub coexistence and visual parity in both start/exit orders, then measure idle/interacting/simultaneous CPU, memory and writes.
+- Review draft-release workflows and signing policy. Nothing was uploaded or published.
+

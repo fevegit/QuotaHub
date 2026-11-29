@@ -50,8 +50,8 @@ $path = (Resolve-Path -LiteralPath $Package).ProviderPath
 if ([IO.Path]::GetExtension($path) -ine '.zip') { throw 'Only portable ZIP packages are supported.' }
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-$files = @('QuotaHub.exe','quotahub.ico','LICENSE','README.md','USER-README.txt','QuotaHub-source.zip','package.json','Start-QuotaHub-Ready.ps1','Set-QuotaHub-Startup.ps1','Stop-QuotaHub-Xaml.ps1','Prepare-QuotaHub-Update.ps1','scripts/Resolve-Codex.ps1','target/xaml-preview/candidate/run/QuotaHub-Xaml.exe')
-if ($Channel -eq 'native-preview') { $files += @('Enable-QuotaHub-NativePreview.ps1','scripts/Get-QuotaHubSymbols.ps1','target/xaml-preview/candidate/host/QuotaHubTaskbarHostTest.exe','target/xaml-preview/candidate/host/QuotaHubExplorerXamlAdapter.dll') }
+$files = @('QuotaHub.exe','quotahub.ico','LICENSE','README.md','USER-README.txt','QuotaHub-source.zip','package.json','Start-QuotaHub-Ready.ps1','Set-QuotaHub-Startup.ps1','Stop-QuotaHub-Xaml.ps1','Prepare-QuotaHub-Update.ps1','scripts/Resolve-Codex.ps1')
+if ($Channel -eq 'native-preview') { $files += @('target/xaml-preview/candidate/run/QuotaHub-Xaml.exe','Enable-QuotaHub-NativePreview.ps1','scripts/Get-QuotaHubSymbols.ps1','target/xaml-preview/candidate/host/QuotaHubTaskbarHostTest.exe','target/xaml-preview/candidate/host/QuotaHubExplorerXamlAdapter.dll') }
 $allowed = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 $directories = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 [void]$directories.Add('QuotaHub/')

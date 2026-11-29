@@ -30,10 +30,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Release build failed.' }
     $bin = Join-Path $root "target\$target\release"
     $payload = Join-Path $out 'QuotaHub'
-    $run = Join-Path $payload 'target\xaml-preview\candidate\run'
     $scripts = Join-Path $payload 'scripts'
-    New-Item -ItemType Directory -Path $run,$scripts -Force | Out-Null
-    Copy-Item -LiteralPath (Join-Path $bin 'quotahub.exe') -Destination (Join-Path $run 'QuotaHub-Xaml.exe')
+    New-Item -ItemType Directory -Path $scripts -Force | Out-Null
     Copy-Item -LiteralPath (Join-Path $bin 'quotahub-launcher.exe') -Destination (Join-Path $payload 'QuotaHub.exe')
     Copy-Item -LiteralPath (Join-Path $root 'res\quotahub.ico') -Destination $payload
     foreach ($name in @('LICENSE','README.md','Start-QuotaHub-Ready.ps1','Set-QuotaHub-Startup.ps1','Stop-QuotaHub-Xaml.ps1','Prepare-QuotaHub-Update.ps1')) {
@@ -42,6 +40,9 @@ try {
     Copy-Item -LiteralPath (Join-Path $root 'scripts\Resolve-Codex.ps1') -Destination $scripts
     Copy-Item -LiteralPath (Join-Path $root 'packaging\USER-README.txt') -Destination $payload
     if ($NativePreview) {
+        $run = Join-Path $payload 'target\xaml-preview\candidate\run'
+        New-Item -ItemType Directory -Path $run -Force | Out-Null
+        Copy-Item -LiteralPath (Join-Path $bin 'quotahub.exe') -Destination (Join-Path $run 'QuotaHub-Xaml.exe')
         Copy-Item -LiteralPath (Join-Path $root 'scripts\Get-QuotaHubSymbols.ps1') -Destination $scripts
         $hostStage = Join-Path $out 'native-build'
         & "$root\scripts\Build-ExperimentalXaml.ps1" -PdbPath $PdbPath -OutputDirectory $hostStage
