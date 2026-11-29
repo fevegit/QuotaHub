@@ -1,0 +1,32 @@
+name: Bug report
+description: Report a reproducible QuotaHub problem
+title: "[Bug]: "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Do not include Codex credentials, raw logs, account identifiers, or private quota data.
+  - type: input
+    id: version
+    attributes:
+      label: QuotaHub version and channel
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version and taskbar layout
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps and expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior and safe diagnostics
+    validations:
+      required: true

@@ -1,0 +1,32 @@
+name: Windows CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - name: Test and build portable package
+        shell: pwsh
+        run: |
+          ./Build-QuotaHub-Package.ps1 -OutputDirectory "$PWD/dist/ci"
+          ./tests/Test-UpdatePreparation.ps1 -Package "$PWD/dist/ci/QuotaHub-0.42.0-windows-x64-portable.zip" -Channel tray
+      - name: Audit locked dependencies
+        shell: pwsh
+        run: |
+          cargo install cargo-audit --locked
+          cargo audit
+      - uses: actions/upload-artifact@v7
+        with:
+          name: QuotaHub-windows-x64
+          path: dist/ci/QuotaHub-0.42.0-windows-x64-portable.zip
