@@ -19,8 +19,11 @@ jobs:
       - name: Test and build portable package
         shell: pwsh
         run: |
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "([^"]+)"').Matches[0].Groups[1].Value
           ./Build-QuotaHub-Package.ps1 -OutputDirectory "$PWD/dist/ci"
-          ./tests/Test-UpdatePreparation.ps1 -Package "$PWD/dist/ci/QuotaHub-0.42.0-windows-x64-portable.zip" -Channel tray
+          $package = "$PWD/dist/ci/QuotaHub-$version-windows-x64-portable.zip"
+          ./tests/Test-UpdatePreparation.ps1 -Package $package -Channel tray
+          Copy-Item $package "$PWD/dist/ci/QuotaHub-windows-x64-portable.zip"
       - name: Audit locked dependencies
         shell: pwsh
         run: |
@@ -29,4 +32,4 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: QuotaHub-windows-x64
-          path: dist/ci/QuotaHub-0.42.0-windows-x64-portable.zip
+          path: dist/ci/QuotaHub-windows-x64-portable.zip
