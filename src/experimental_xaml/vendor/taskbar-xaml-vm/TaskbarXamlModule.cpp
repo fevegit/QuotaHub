@@ -61,8 +61,11 @@ bool g_individual = false;
 bool g_centralPosition = false;
 Grid g_taskbarFrameGrid{ nullptr };
 FrameworkElement g_taskbarFrameRepeater{ nullptr };
-Grid g_individualContainer{ nullptr };
+FrameworkElement g_taskbarFrame{ nullptr };
+FrameworkElement g_systemTrayFrame{ nullptr };
+Canvas g_individualContainer{ nullptr };
 FrameworkElement g_widget{ nullptr };
+UIElement g_rootContent{ nullptr };
 std::unique_ptr<quotahub::xaml::WidgetSurfaceView> g_surfaceView;
 IInspectable g_trayObject{ nullptr };
 DWORD g_taskbarThread = 0;
@@ -292,14 +295,14 @@ bool InsertGroupedSlot() {
     return inserted && ConfigureGroupedSlot();
 }
 
-bool InsertCentralSlot(FrameworkElement const& widget, std::int32_t preferredGap) {
-    // The current RootGrid path has no verified, hit-testable arrange slot. The prior
-    // implementation mutated Taskbar.TaskListButton margins and changed native app layout.
-    // Keep central placement unavailable until the shell exposes a safe insertion point.
-    (void)widget;
-    (void)preferredGap;
-    Log(L"central-slot-disabled-native-layout-not-safe", HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED));
-    return false;
+bool InsertCentralSlot(FrameworkElement const& widget, std::int32_t preferredOffset) {
+    auto content = g_rootContent.try_as<Grid>();
+    if (!content || !g_taskbarFrame || !g_systemTrayFrame || !g_taskbarFrameRepeater) return false;
+    const bool inserted = g_centralSlot.Insert(content, g_taskbarFrame, g_systemTrayFrame,
+                                               g_taskbarFrameRepeater, widget, preferredOffset);
+    Log(inserted ? L"central-overlay-in-native-taskbar-gap" : L"central-overlay-no-safe-native-gap",
+        inserted ? S_OK : HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED));
+    return inserted;
 }
 
 bool ConfigureCentralGroupedSlot() {
@@ -316,7 +319,7 @@ bool BuildModuleSlots(std::uint64_t const* ids, std::int32_t const* anchors, std
     if (!g_surfaceView || !g_trayObject || (count && (!ids || !anchors))) return false;
     try {
         if (central) {
-            g_individualContainer = Grid();
+            g_individualContainer = Canvas();
             g_individualContainer.Name(L"QuotaHubCentralIndividual");
             g_individualContainer.IsHitTestVisible(true);
             g_individualContainer.Width(g_surfaceView->Root().Width());
@@ -336,7 +339,9 @@ bool BuildModuleSlots(std::uint64_t const* ids, std::int32_t const* anchors, std
                 root.VerticalAlignment(VerticalAlignment::Top);
                 if (i < g_surfaceRects.size()) {
                     const double scale = 96.0 / (std::max)(48u, g_surfaceDpi);
-                    root.Margin(Thickness{g_surfaceRects[i].left * scale, 0, 0, 0});
+                    root.Margin(Thickness{});
+                    Canvas::SetLeft(root, g_surfaceRects[i].left * scale);
+                    Canvas::SetTop(root, g_surfaceRects[i].top * scale);
                 }
                 g_individualContainer.Children().Append(root);
             } else {
@@ -472,6 +477,8 @@ HRESULT FindTaskbarTray(UIElement const& root, FrameworkElement& result) {
     if (!root) return E_POINTER;
     std::vector<DependencyObject> pending{ root };
     FrameworkElement found{ nullptr };
+    FrameworkElement taskbarFrame{ nullptr };
+    FrameworkElement systemTrayFrame{ nullptr };
     Grid frameGrid{ nullptr };
     FrameworkElement taskRepeater{ nullptr };
     size_t visited = 0;
@@ -484,11 +491,16 @@ HRESULT FindTaskbarTray(UIElement const& root, FrameworkElement& result) {
             if (found) return HRESULT_FROM_WIN32(ERROR_DUP_NAME);
             found = element;
         }
+        if (element && element.Name() == L"SystemTrayFrame") {
+            if (systemTrayFrame) return HRESULT_FROM_WIN32(ERROR_DUP_NAME);
+            systemTrayFrame = element;
+        }
         if (element && element.Name() == L"RootGrid") {
             auto parent = VisualTreeHelper::GetParent(element).try_as<FrameworkElement>();
             if (parent && parent.Name() == L"TaskbarFrame") {
                 if (frameGrid) return HRESULT_FROM_WIN32(ERROR_DUP_NAME);
                 frameGrid = element.try_as<Grid>();
+                taskbarFrame = parent;
             }
         }
         if (element && element.Name() == L"TaskbarFrameRepeater") {
@@ -514,11 +526,15 @@ HRESULT FindTaskbarTray(UIElement const& root, FrameworkElement& result) {
     else return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
     if (anchorCount != 1) return HRESULT_FROM_WIN32(anchorCount ? ERROR_DUP_NAME : ERROR_NOT_FOUND);
     auto repeaterParent = taskRepeater ? VisualTreeHelper::GetParent(taskRepeater).try_as<Grid>() : nullptr;
-    if (!frameGrid || !taskRepeater || !repeaterParent || repeaterParent != frameGrid ||
+    if (!frameGrid || !taskbarFrame || !systemTrayFrame || !taskRepeater || !repeaterParent || repeaterParent != frameGrid ||
+        VisualTreeHelper::GetParent(taskbarFrame) != root || VisualTreeHelper::GetParent(systemTrayFrame) != root ||
         winrt::get_class_name(taskRepeater) != L"Microsoft.UI.Xaml.Controls.ItemsRepeater")
         return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
     g_taskbarFrameGrid = frameGrid;
     g_taskbarFrameRepeater = taskRepeater;
+    g_taskbarFrame = taskbarFrame;
+    g_systemTrayFrame = systemTrayFrame;
+    g_rootContent = root;
     result = found;
     return S_OK;
 }
@@ -662,6 +678,11 @@ extern "C" HRESULT WINAPI QuotaHubTaskbarXamlDetach() {
     g_trayObject = nullptr;
     g_widget = nullptr;
     g_surfaceView.reset();
+    g_taskbarFrameRepeater = nullptr;
+    g_taskbarFrameGrid = nullptr;
+    g_taskbarFrame = nullptr;
+    g_systemTrayFrame = nullptr;
+    g_rootContent = nullptr;
     g_visibleLog.Reset(); g_geometryLog.Reset();
     Log(L"detach");
     return S_OK;
@@ -733,7 +754,10 @@ extern "C" HRESULT WINAPI QuotaHubTaskbarXamlUpdateSurface(
             g_individualContainer.Height(heightPx * scale);
             for (std::uint32_t i = 0; i < itemCount; ++i) {
                 auto module = g_surfaceView->ModuleRoot(itemIds[i]);
-                if (module) module.Margin(Thickness{itemRects[i].left * scale, 0, 0, 0});
+                if (module) {
+                    Canvas::SetLeft(module, itemRects[i].left * scale);
+                    Canvas::SetTop(module, itemRects[i].top * scale);
+                }
             }
             (void)g_centralSlot.Reflow();
         } catch (...) { hr = E_FAIL; }

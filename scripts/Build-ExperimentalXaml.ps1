@@ -31,6 +31,10 @@ cl /nologo /EHsc /std:c++20 /I"$root\src\experimental_xaml\vendor\publisher" "$r
 if errorlevel 1 exit /b %errorlevel%
 IndividualLayoutProtocolTest.exe
 if errorlevel 1 exit /b %errorlevel%
+cl /nologo /EHsc /std:c++20 "$root\src\experimental_xaml\vendor\diagnostics\CentralTaskbarGeometryTest.cpp" /Fe:CentralTaskbarGeometryTest.exe
+if errorlevel 1 exit /b %errorlevel%
+CentralTaskbarGeometryTest.exe
+if errorlevel 1 exit /b %errorlevel%
 cl /nologo /EHsc /std:c++20 "$root\src\experimental_xaml\vendor\taskbar-xaml-host-test\HookMessageDeliveryTest.cpp" /Fe:HookMessageDeliveryTest.exe /link user32.lib
 if errorlevel 1 exit /b %errorlevel%
 HookMessageDeliveryTest.exe

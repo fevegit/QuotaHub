@@ -1,5 +1,7 @@
 #pragma once
 
+#include "CentralTaskbarGeometry.h"
+
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.UI.Xaml.h>
 #include <winrt/Windows.UI.Xaml.Controls.h>
@@ -8,345 +10,300 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
-#include <vector>
 
-// Reserves the widget's exact width in the live ItemsRepeater layout by extending one generated
-// task button's trailing margin. The widget occupies that margin; native app items keep their source.
+// A passive overlay in the existing gap between native app buttons and SystemTrayFrame.
+// It never changes TaskListButton geometry, ItemsRepeater layout, or tray columns.
 class CentralTaskbarSlot {
 public:
-    bool Insert(winrt::Windows::UI::Xaml::Controls::Grid const& rootGrid,
+    bool Insert(winrt::Windows::UI::Xaml::Controls::Grid const& rootContent,
+                winrt::Windows::UI::Xaml::FrameworkElement const& taskbarFrame,
+                winrt::Windows::UI::Xaml::FrameworkElement const& trayFrame,
                 winrt::Windows::UI::Xaml::FrameworkElement const& repeater,
                 winrt::Windows::UI::Xaml::FrameworkElement const& widget,
-                std::int32_t preferredGap) noexcept {
+                std::int32_t preferredOffset) noexcept {
         using namespace winrt::Windows::UI::Xaml;
         using namespace winrt::Windows::UI::Xaml::Controls;
-        if (m_widget || !rootGrid || rootGrid.Name() != L"RootGrid" || !repeater ||
-            repeater.Name() != L"TaskbarFrameRepeater" || !widget) return false;
+        using namespace winrt::Windows::UI::Xaml::Media;
+        if (m_widget || !rootContent || !taskbarFrame || !trayFrame || !repeater || !widget ||
+            VisualTreeHelper::GetParent(taskbarFrame) != rootContent ||
+            VisualTreeHelper::GetParent(trayFrame) != rootContent) return false;
         try {
-            m_rootGrid = rootGrid;
+            m_root = rootContent;
+            m_taskbarFrame = taskbarFrame;
+            m_trayFrame = trayFrame;
             m_repeater = repeater;
             m_widget = widget;
-            m_preferredGap = preferredGap;
-            Grid::SetRow(m_widget, Grid::GetRow(m_repeater));
-            Grid::SetColumn(m_widget, Grid::GetColumn(m_repeater));
-            Grid::SetRowSpan(m_widget, Grid::GetRowSpan(m_repeater));
-            Grid::SetColumnSpan(m_widget, Grid::GetColumnSpan(m_repeater));
-            m_widget.HorizontalAlignment(HorizontalAlignment::Left);
-            m_widget.VerticalAlignment(VerticalAlignment::Center);
-            rootGrid.Children().Append(m_widget);
-            m_layoutToken = m_repeater.LayoutUpdated([this](auto const&, auto const&) {
-                if (!m_busy) (void)Reflow();
-            });
-            return Reflow();
-        } catch (...) {
-            Remove();
-            return false;
-        }
+            m_preferredOffset = NormalizeOffset(preferredOffset);
+            m_originalMargin = widget.Margin();
+            m_originalHorizontal = widget.HorizontalAlignment();
+            m_originalVertical = widget.VerticalAlignment();
+            m_originalVisibility = widget.Visibility();
+            m_originalTag = widget.Tag();
+            m_originalLeft = Canvas::GetLeft(widget);
+            m_originalTop = Canvas::GetTop(widget);
+
+            m_host = Canvas();
+            m_host.Name(IsBatteryWidget(widget) ? L"BatteryHubCentralOverlay" : L"QuotaHubCentralOverlay");
+            m_host.Background(nullptr);
+            m_host.IsHitTestVisible(true);
+            m_host.HorizontalAlignment(HorizontalAlignment::Stretch);
+            m_host.VerticalAlignment(VerticalAlignment::Stretch);
+            Grid::SetRow(m_host, 0);
+            Grid::SetColumn(m_host, 0);
+            Grid::SetRowSpan(m_host, (std::max)(1u, rootContent.RowDefinitions().Size()));
+            Grid::SetColumnSpan(m_host, (std::max)(1u, rootContent.ColumnDefinitions().Size()));
+
+            widget.HorizontalAlignment(HorizontalAlignment::Left);
+            widget.VerticalAlignment(VerticalAlignment::Top);
+            widget.Margin(Thickness{});
+            Canvas::SetLeft(widget, 0);
+            Canvas::SetTop(widget, 0);
+            widget.Tag(winrt::box_value<std::int32_t>(m_preferredOffset));
+            m_host.Children().Append(widget);
+            rootContent.Children().Append(m_host);
+
+            m_rootToken = m_root.LayoutUpdated([this](auto const&, auto const&) { if (!m_busy) (void)Reflow(); });
+            m_taskbarToken = m_taskbarFrame.LayoutUpdated([this](auto const&, auto const&) { if (!m_busy) (void)Reflow(); });
+            m_trayToken = m_trayFrame.LayoutUpdated([this](auto const&, auto const&) { if (!m_busy) (void)Reflow(); });
+            m_repeaterToken = m_repeater.LayoutUpdated([this](auto const&, auto const&) { if (!m_busy) (void)Reflow(); });
+            if (Reflow()) return true;
+        } catch (...) { }
+        (void)Remove();
+        return false;
     }
 
     bool IsAttached() const noexcept { return static_cast<bool>(m_widget); }
-    std::int32_t Gap() const noexcept { return m_previewGap >= 0 ? m_previewGap : m_gap; }
-    void SetPreferredGap(std::int32_t gap) noexcept {
-        if (m_preferredGap == gap) return;
-        m_preferredGap = gap;
-        m_previewGap = -1;
+    std::int32_t Gap() const noexcept { return m_previewOffset >= 0 ? m_previewOffset : m_preferredOffset; }
+
+    void SetPreferredGap(std::int32_t offset) noexcept {
+        m_preferredOffset = NormalizeOffset(offset);
+        m_previewOffset = -1;
+        try { if (m_widget) m_widget.Tag(winrt::box_value<std::int32_t>(m_preferredOffset)); } catch (...) { }
         (void)Reflow();
     }
 
     std::int32_t PreviewAt(double xInWidget) noexcept {
-        if (!m_widget || !m_repeater) return -1;
+        if (!m_widget || !m_root) return -1;
         try {
-            const auto x = m_widget.TransformToVisual(m_rootGrid).TransformPoint(
-                {static_cast<float>(xInWidget), 0.0f}).X;
-            return PreviewAtRootX(x);
+            const auto origin = m_widget.TransformToVisual(m_root).TransformPoint({0, 0});
+            return PreviewAtRootX(origin.X + xInWidget);
         } catch (...) { return -1; }
     }
 
     std::int32_t PreviewAtRepeaterX(double x) noexcept {
-        if (!m_repeater) return -1;
+        if (!m_repeater || !m_root) return -1;
         try {
-            const auto buttons = Buttons();
-            if (buttons.empty()) return -1;
-            const auto point = m_repeater.TransformToVisual(m_rootGrid).TransformPoint({static_cast<float>(x), 0.0f});
+            const auto point = m_repeater.TransformToVisual(m_root).TransformPoint({static_cast<float>(x), 0});
             return PreviewAtRootX(point.X);
         } catch (...) { return -1; }
     }
 
-    std::int32_t PreviewAtRootX(double x) noexcept {
-        if (!m_repeater || !m_rootGrid) return -1;
-        try {
-            const auto buttons = Buttons();
-            if (buttons.empty()) return -1;
-            const bool rtl = m_repeater.FlowDirection() == winrt::Windows::UI::Xaml::FlowDirection::RightToLeft;
-            std::int32_t gap = 0;
-            for (auto const& button : buttons) {
-                const auto p = button.TransformToVisual(m_rootGrid).TransformPoint({0, 0});
-                const double center = p.X + button.ActualWidth() / 2.0;
-                if (rtl ? x > center : x < center) break;
-                ++gap;
-            }
-            m_previewGap = gap;
-            (void)Reflow();
-            return gap;
-        } catch (...) { return -1; }
+    std::int32_t PreviewAtRootX(double pointerX) noexcept {
+        if (!m_widget || !std::isfinite(pointerX)) return -1;
+        central_taskbar_geometry::Lane lane{};
+        double width = 0;
+        if (!ReadLane(lane) || !WidgetSize(width, nullptr) || lane.right - lane.left < width) return -1;
+        const double travel = lane.right - lane.left - width;
+        const double left = (std::clamp)(pointerX - width / 2.0, lane.left, lane.left + travel);
+        m_previewOffset = travel <= 0.01 ? central_taskbar_geometry::kDefaultOffset :
+            static_cast<std::int32_t>(std::lround((left - lane.left) * central_taskbar_geometry::kOffsetMax / travel));
+        m_previewOffset = NormalizeOffset(m_previewOffset);
+        try { m_widget.Tag(winrt::box_value<std::int32_t>(m_previewOffset)); } catch (...) { }
+        (void)Reflow();
+        return m_previewOffset;
     }
 
     std::int32_t CommitPreview() noexcept {
-        if (m_previewGap >= 0) m_preferredGap = m_previewGap;
-        m_previewGap = -1;
+        if (m_previewOffset >= 0) m_preferredOffset = m_previewOffset;
+        m_previewOffset = -1;
+        try { if (m_widget) m_widget.Tag(winrt::box_value<std::int32_t>(m_preferredOffset)); } catch (...) { }
         (void)Reflow();
-        return m_gap;
+        return m_preferredOffset;
     }
 
     void CancelPreview() noexcept {
-        m_previewGap = -1;
+        m_previewOffset = -1;
+        try { if (m_widget) m_widget.Tag(winrt::box_value<std::int32_t>(m_preferredOffset)); } catch (...) { }
         (void)Reflow();
     }
 
     bool Reflow() noexcept {
-        using namespace winrt::Windows::UI::Xaml;
         using namespace winrt::Windows::UI::Xaml::Controls;
-        if (m_busy || !m_rootGrid || !m_repeater || !m_widget) return false;
+        if (m_busy || !m_widget || !m_host || !m_root) return false;
         m_busy = true;
         bool ok = false;
         try {
-            const auto buttons = Buttons();
-            const double width = m_widget.ActualWidth() > 0 ? m_widget.ActualWidth() : m_widget.Width();
-            if (!std::isfinite(width) || width <= 0 || m_rootGrid.ActualWidth() <= 0) {
-                RestoreReservation();
-                m_widget.Visibility(Visibility::Collapsed);
-            } else if (m_previewGap < 0 && m_preferredGap < 0) {
-                const auto peer = PeerWidget();
-                const double peerWidth = peer ? (peer.ActualWidth() > 0 ? peer.ActualWidth() : peer.Width()) : 0.0;
-                const bool paired = peer && std::isfinite(peerWidth) && peerWidth > 0;
-                const bool selfBattery = IsBatteryWidget(m_widget);
-                const double groupWidth = width + (paired ? peerWidth : 0.0);
-                const double groupLeft = (m_rootGrid.ActualWidth() - groupWidth) / 2.0;
-                const double left = paired && !selfBattery ? groupLeft + peerWidth : groupLeft;
-                const double reservationWidth = paired && selfBattery ? groupWidth : width;
-                if (left < 0 || left + width > m_rootGrid.ActualWidth()) {
-                    RestoreReservation();
-                    m_widget.Visibility(Visibility::Collapsed);
-                } else {
-                    m_widget.Visibility(Visibility::Visible);
-                    const bool rtl = m_repeater.FlowDirection() == FlowDirection::RightToLeft;
-                    if (paired && !selfBattery) {
-                        // BatteryHub owns the one shared task-button reservation. QuotaHub
-                        // still positions its own surface from measured peer geometry.
-                        RestoreReservation();
-                    } else if (!rtl && !buttons.empty()) {
-                        std::int32_t gap = static_cast<std::int32_t>(buttons.size());
-                        double displacedFrom = 0;
-                        const auto reservedIndex = std::find(buttons.begin(), buttons.end(), m_reservedButton);
-                        for (std::size_t i = 0; i < buttons.size(); ++i) {
-                            auto const& button = buttons[i];
-                            const double x = button.TransformToVisual(m_rootGrid).TransformPoint({0, 0}).X;
-                            const bool afterReservation = m_reservedButton && m_reservedGap >= 0 &&
-                                reservedIndex != buttons.end() && (m_reservedGap == 0
-                                    ? static_cast<std::size_t>(reservedIndex - buttons.begin()) <= i
-                                    : static_cast<std::size_t>(reservedIndex - buttons.begin()) < i);
-                            const double naturalX = x - (afterReservation ? m_reservationAdded : 0);
-                            if (naturalX + button.ActualWidth() > left) {
-                                gap = static_cast<std::int32_t>(i);
-                                displacedFrom = naturalX;
-                                break;
-                            }
-                        }
-                        if (gap < static_cast<std::int32_t>(buttons.size())) {
-                            auto anchor = buttons[gap == 0 ? 0 : gap - 1];
-                            const double added = groupLeft + reservationWidth - displacedFrom;
-                            if (added > 0 && (m_reservedButton != anchor || m_reservedGap != gap ||
-                                std::abs(m_reservationAdded - added) > 0.25 || !ReservationMatches(anchor))) {
-                                if (m_reservedButton != anchor || m_reservedGap != gap) RestoreReservation();
-                                if (!m_reservedButton) {
-                                    m_reservedButton = anchor;
-                                    m_originalMargin = anchor.Margin();
-                                    m_reservedGap = gap;
-                                } else if (!ReservationMatches(anchor)) {
-                                    // Rebase after the peer relinquishes its previous single-widget
-                                    // reservation during a live join/leave transition.
-                                    m_originalMargin = anchor.Margin();
-                                }
-                                auto margin = m_originalMargin;
-                                if (gap == 0) margin.Left += added;
-                                else margin.Right += added;
-                                anchor.Margin(margin);
-                                m_reservedWidth = width;
-                                m_reservationAdded = added;
-                            }
-                            m_gap = gap;
-                        } else {
-                            RestoreReservation();
-                            m_gap = static_cast<std::int32_t>(buttons.size());
-                        }
-                    } else {
-                        RestoreReservation();
-                        m_gap = buttons.empty() ? 0 : static_cast<std::int32_t>(buttons.size() / 2);
-                    }
-                    const auto current = m_widget.Margin();
-                    if (std::abs(current.Left - left) > 0.25 || current.Top != 0 || current.Right != 0 || current.Bottom != 0)
-                        m_widget.Margin(Thickness{left, 0, 0, 0});
-                    ok = true;
-                }
-            } else if (buttons.empty() || m_repeater.ActualWidth() <= 0) {
-                RestoreReservation();
-                m_widget.Visibility(Visibility::Collapsed);
-            } else {
-                m_widget.Visibility(Visibility::Visible);
-                const auto requested = m_previewGap >= 0 ? m_previewGap : m_preferredGap;
-                const auto gap = requested < 0
-                    ? static_cast<std::int32_t>(buttons.size() / 2)
-                    : (std::min)(requested, static_cast<std::int32_t>(buttons.size()));
-                auto anchor = buttons[gap == 0 ? 0 : gap - 1];
-                const bool rtl = m_repeater.FlowDirection() == FlowDirection::RightToLeft;
-
-                if (m_reservedButton != anchor || m_reservedGap != gap || std::abs(m_reservedWidth - width) > 0.01) {
-                    RestoreReservation();
-                    m_reservedButton = anchor;
-                    m_reservedGap = gap;
-                    m_originalMargin = anchor.Margin();
-                    m_reservedWidth = width;
-                    auto margin = m_originalMargin;
-                    if (gap == 0) {
-                        if (rtl) margin.Right += width;
-                        else margin.Left += width;
-                    } else {
-                        if (rtl) margin.Left += width;
-                        else margin.Right += width;
-                    }
-                    anchor.Margin(margin);
-                }
-
-                const auto p = anchor.TransformToVisual(m_rootGrid).TransformPoint({0, 0});
-                const auto taskPoint = anchor.TransformToVisual(m_repeater).TransformPoint({0, 0});
-                const double left = gap == 0
-                    ? (rtl ? p.X + anchor.ActualWidth() + m_originalMargin.Right : p.X - m_originalMargin.Left - width)
-                    : (rtl ? p.X - m_originalMargin.Left - width : p.X + anchor.ActualWidth() + m_originalMargin.Right);
-                const double taskLeft = gap == 0
-                    ? (rtl ? taskPoint.X + anchor.ActualWidth() + m_originalMargin.Right : taskPoint.X - m_originalMargin.Left - width)
-                    : (rtl ? taskPoint.X - m_originalMargin.Left - width : taskPoint.X + anchor.ActualWidth() + m_originalMargin.Right);
-                if (left < 0 || taskLeft < 0 || taskLeft + width > m_repeater.ActualWidth() + 1.0) {
-                    RestoreReservation();
-                    m_widget.Visibility(Visibility::Collapsed);
-                } else {
-                    m_gap = gap;
-                    const auto current = m_widget.Margin();
-                    if (std::abs(current.Left - left) > 0.25 || current.Top != 0 || current.Right != 0 || current.Bottom != 0)
-                        m_widget.Margin(Thickness{left, 0, 0, 0});
+            central_taskbar_geometry::Lane lane{};
+            double width = 0, height = 0;
+            if (ReadLane(lane) && WidgetSize(width, &height) && lane.right - lane.left >= width) {
+                double left = 0;
+                if (ResolvePosition(lane, width, left)) {
+                    const double top = (std::max)(0.0, (m_root.ActualHeight() - height) / 2.0);
+                    if (std::abs(Canvas::GetLeft(m_widget) - left) > 0.25) Canvas::SetLeft(m_widget, left);
+                    if (std::abs(Canvas::GetTop(m_widget) - top) > 0.25) Canvas::SetTop(m_widget, top);
+                    m_widget.Visibility(winrt::Windows::UI::Xaml::Visibility::Visible);
                     ok = true;
                 }
             }
+            if (!ok) m_widget.Visibility(winrt::Windows::UI::Xaml::Visibility::Collapsed);
         } catch (...) {
-            RestoreReservation();
-            try { m_widget.Visibility(Visibility::Collapsed); } catch (...) { }
+            try { m_widget.Visibility(winrt::Windows::UI::Xaml::Visibility::Collapsed); } catch (...) { }
         }
         m_busy = false;
         return ok;
     }
 
     bool Remove() noexcept {
-        if (!m_widget) return true;
+        using namespace winrt::Windows::UI::Xaml::Controls;
+        if (!m_widget && !m_host) return true;
         bool ok = true;
         try {
-            using namespace winrt::Windows::UI::Xaml::Media;
-            if (m_repeater && m_layoutToken.value) m_repeater.LayoutUpdated(m_layoutToken);
-            m_layoutToken = {};
-            RestoreReservation();
-            auto parent = VisualTreeHelper::GetParent(m_widget);
-            if (auto grid = parent.try_as<winrt::Windows::UI::Xaml::Controls::Grid>()) {
+            if (m_root && m_rootToken.value) m_root.LayoutUpdated(m_rootToken);
+            if (m_taskbarFrame && m_taskbarToken.value) m_taskbarFrame.LayoutUpdated(m_taskbarToken);
+            if (m_trayFrame && m_trayToken.value) m_trayFrame.LayoutUpdated(m_trayToken);
+            if (m_repeater && m_repeaterToken.value) m_repeater.LayoutUpdated(m_repeaterToken);
+            m_rootToken = {}; m_taskbarToken = {}; m_trayToken = {}; m_repeaterToken = {};
+            if (m_host && m_widget) {
                 std::uint32_t index = 0;
-                if (grid.Children().IndexOf(m_widget, index)) grid.Children().RemoveAt(index);
-            } else if (auto stack = parent.try_as<winrt::Windows::UI::Xaml::Controls::StackPanel>()) {
+                if (m_host.Children().IndexOf(m_widget, index)) m_host.Children().RemoveAt(index);
+            }
+            if (m_root && m_host) {
                 std::uint32_t index = 0;
-                if (stack.Children().IndexOf(m_widget, index)) stack.Children().RemoveAt(index);
+                if (m_root.Children().IndexOf(m_host, index)) m_root.Children().RemoveAt(index);
+            }
+            if (m_widget) {
+                m_widget.Margin(m_originalMargin);
+                m_widget.HorizontalAlignment(m_originalHorizontal);
+                m_widget.VerticalAlignment(m_originalVertical);
+                Canvas::SetLeft(m_widget, m_originalLeft);
+                Canvas::SetTop(m_widget, m_originalTop);
+                m_widget.Visibility(m_originalVisibility);
+                m_widget.Tag(m_originalTag);
             }
         } catch (...) { ok = false; }
-        m_widget = nullptr;
-        m_repeater = nullptr;
-        m_rootGrid = nullptr;
-        m_gap = -1;
-        m_previewGap = -1;
+        m_widget = nullptr; m_host = nullptr; m_root = nullptr;
+        m_taskbarFrame = nullptr; m_trayFrame = nullptr; m_repeater = nullptr;
+        m_previewOffset = -1;
         return ok;
     }
 
 private:
-    static bool IsBatteryWidget(winrt::Windows::UI::Xaml::FrameworkElement const& element) noexcept {
+    using Element = winrt::Windows::UI::Xaml::FrameworkElement;
+
+    static std::int32_t NormalizeOffset(std::int32_t offset) noexcept {
+        if (offset < 0) return central_taskbar_geometry::kDefaultOffset;
+        return (std::clamp)(offset, central_taskbar_geometry::kOffsetMin, central_taskbar_geometry::kOffsetMax);
+    }
+
+    bool ReadLane(central_taskbar_geometry::Lane& lane) const noexcept {
+        using namespace winrt::Windows::UI::Xaml::Media;
+        if (!m_root || !m_taskbarFrame || !m_trayFrame || !m_repeater ||
+            m_root.ActualWidth() <= 0 || m_trayFrame.ActualWidth() <= 0) return false;
         try {
-            const auto name = element.Name();
-            return name == L"BatteryHubTaskbarPrototype" || name == L"BatteryHubCentralIndividual";
+            const auto tray = m_trayFrame.TransformToVisual(m_root).TransformPoint({0, 0});
+            const central_taskbar_geometry::Bounds trayBounds{tray.X, tray.X + m_trayFrame.ActualWidth()};
+            double appLeft = (std::numeric_limits<double>::max)();
+            double appRight = (std::numeric_limits<double>::lowest)();
+            const auto childCount = VisualTreeHelper::GetChildrenCount(m_repeater);
+            for (std::uint32_t i = 0; i < childCount; ++i) {
+                const auto child = VisualTreeHelper::GetChild(m_repeater, i);
+                const auto type = winrt::get_class_name(child);
+                if (type != L"Taskbar.TaskListButton" && type != L"Taskbar.LaunchListButton") continue;
+                auto element = child.try_as<Element>();
+                if (!element || element.Visibility() != winrt::Windows::UI::Xaml::Visibility::Visible ||
+                    element.ActualWidth() <= 0 || element.ActualHeight() <= 0) continue;
+                const auto point = element.TransformToVisual(m_root).TransformPoint({0, 0});
+                appLeft = (std::min)(appLeft, static_cast<double>(point.X));
+                appRight = (std::max)(appRight, static_cast<double>(point.X) + element.ActualWidth());
+            }
+            if (appRight <= appLeft) {
+                const auto repeater = m_repeater.TransformToVisual(m_root).TransformPoint({0, 0});
+                if (m_repeater.ActualWidth() <= 0) return false;
+                appLeft = repeater.X;
+                appRight = appLeft + m_repeater.ActualWidth();
+            }
+            const central_taskbar_geometry::Bounds appBounds{appLeft, appRight};
+            return central_taskbar_geometry::CorridorBetween(appBounds, trayBounds, m_root.ActualWidth(), lane);
         } catch (...) { return false; }
     }
-    static bool IsQuotaWidget(winrt::Windows::UI::Xaml::FrameworkElement const& element) noexcept {
+
+    bool WidgetSize(double& width, double* height) const noexcept {
+        if (!m_widget) return false;
         try {
-            const auto name = element.Name();
-            return name == L"QuotaHubTaskbarPrototype" || name == L"QuotaHubCentralIndividual";
+            width = m_widget.ActualWidth() > 0 ? m_widget.ActualWidth() : m_widget.Width();
+            if (height) *height = m_widget.ActualHeight() > 0 ? m_widget.ActualHeight() : m_widget.Height();
+            return std::isfinite(width) && width > 0 && (!height || (std::isfinite(*height) && *height > 0));
         } catch (...) { return false; }
     }
-    winrt::Windows::UI::Xaml::FrameworkElement PeerWidget() const noexcept {
-        using namespace winrt::Windows::UI::Xaml;
-        FrameworkElement peer{ nullptr };
+
+    static bool IsBatteryWidget(Element const& element) noexcept {
+        try { const auto n = element.Name(); return n == L"BatteryHubTaskbarPrototype" || n == L"BatteryHubCentralIndividual"; }
+        catch (...) { return false; }
+    }
+    static bool IsQuotaWidget(Element const& element) noexcept {
+        try { const auto n = element.Name(); return n == L"QuotaHubTaskbarPrototype" || n == L"QuotaHubCentralIndividual"; }
+        catch (...) { return false; }
+    }
+    static std::int32_t ElementOffset(Element const& element) noexcept {
+        try { if (element.Tag()) return NormalizeOffset(winrt::unbox_value<std::int32_t>(element.Tag())); }
+        catch (...) { }
+        return central_taskbar_geometry::kDefaultOffset;
+    }
+    Element FindPeer() const noexcept {
+        if (!m_root || !m_widget) return nullptr;
         try {
-            if (!m_rootGrid) return peer;
             const bool selfBattery = IsBatteryWidget(m_widget);
-            for (auto const& child : m_rootGrid.Children()) {
-                auto element = child.try_as<FrameworkElement>();
-                if (!element || element == m_widget || element.Visibility() != Visibility::Visible) continue;
-                if ((selfBattery && IsQuotaWidget(element)) || (!selfBattery && IsBatteryWidget(element))) {
-                    peer = element;
-                    break;
+            for (auto const& child : m_root.Children()) {
+                auto host = child.try_as<winrt::Windows::UI::Xaml::Controls::Canvas>();
+                if (!host || host == m_host) continue;
+                for (auto const& candidate : host.Children()) {
+                    auto element = candidate.try_as<Element>();
+                    if (!element || element.Visibility() != winrt::Windows::UI::Xaml::Visibility::Visible) continue;
+                    if ((selfBattery && IsQuotaWidget(element)) || (!selfBattery && IsBatteryWidget(element))) return element;
                 }
             }
-        } catch (...) { return nullptr; }
-        return peer;
+        } catch (...) { }
+        return nullptr;
     }
-    bool ReservationMatches(winrt::Windows::UI::Xaml::FrameworkElement const& anchor) const noexcept {
-        if (!m_reservedButton || m_reservedButton != anchor) return false;
+    static double ElementWidth(Element const& element) noexcept {
         try {
-            const auto actual = anchor.Margin();
-            const auto expectedLeft = m_originalMargin.Left + (m_reservedGap == 0 ? m_reservationAdded : 0.0);
-            const auto expectedRight = m_originalMargin.Right + (m_reservedGap == 0 ? 0.0 : m_reservationAdded);
-            return std::abs(actual.Left - expectedLeft) <= 0.25 && std::abs(actual.Right - expectedRight) <= 0.25;
-        } catch (...) { return false; }
+            const double width = element.ActualWidth() > 0 ? element.ActualWidth() : element.Width();
+            return std::isfinite(width) && width > 0 ? width : 0;
+        } catch (...) { return 0; }
     }
-    std::vector<winrt::Windows::UI::Xaml::FrameworkElement> Buttons() const {
-        using namespace winrt::Windows::UI::Xaml::Media;
-        std::vector<winrt::Windows::UI::Xaml::FrameworkElement> result;
-        if (!m_repeater) return result;
-        const auto count = VisualTreeHelper::GetChildrenCount(m_repeater);
-        result.reserve(count);
-        for (std::uint32_t i = 0; i < count; ++i) {
-            auto child = VisualTreeHelper::GetChild(m_repeater, i);
-            auto element = child.try_as<winrt::Windows::UI::Xaml::FrameworkElement>();
-            if (element && winrt::get_class_name(child) == L"Taskbar.TaskListButton") result.push_back(element);
+
+    bool ResolvePosition(central_taskbar_geometry::Lane lane, double width, double& left) const noexcept {
+        const int ownOffset = m_previewOffset >= 0 ? m_previewOffset : m_preferredOffset;
+        auto peer = FindPeer();
+        if (!peer) {
+            left = central_taskbar_geometry::DesiredLeft(lane, width, ownOffset);
+            return left >= lane.left && left + width <= lane.right + 0.01;
         }
-        std::sort(result.begin(), result.end(), [this](auto const& a, auto const& b) {
-            try {
-                const auto ax = a.TransformToVisual(m_repeater).TransformPoint({0, 0}).X;
-                const auto bx = b.TransformToVisual(m_repeater).TransformPoint({0, 0}).X;
-                return m_repeater.FlowDirection() == winrt::Windows::UI::Xaml::FlowDirection::RightToLeft ? ax > bx : ax < bx;
-            } catch (...) { return false; }
-        });
-        return result;
+        const double peerWidth = ElementWidth(peer);
+        if (peerWidth <= 0) return false;
+        central_taskbar_geometry::PairPlacement pair{};
+        const int peerOffset = ElementOffset(peer);
+        const bool ok = central_taskbar_geometry::ResolvePair(
+            lane, IsBatteryWidget(m_widget) ? width : peerWidth,
+            IsBatteryWidget(m_widget) ? ownOffset : peerOffset,
+            IsQuotaWidget(m_widget) ? width : peerWidth,
+            IsQuotaWidget(m_widget) ? ownOffset : peerOffset, pair);
+        if (!ok) return false;
+        left = IsBatteryWidget(m_widget) ? pair.batteryLeft : pair.quotaLeft;
+        return true;
     }
 
-    void RestoreReservation() noexcept {
-        if (!m_reservedButton) return;
-        try { m_reservedButton.Margin(m_originalMargin); } catch (...) { }
-        m_reservedButton = nullptr;
-        m_reservedWidth = 0;
-        m_reservedGap = -1;
-        m_reservationAdded = 0;
-    }
-
-    winrt::Windows::UI::Xaml::Controls::Grid m_rootGrid{nullptr};
-    winrt::Windows::UI::Xaml::FrameworkElement m_repeater{nullptr};
-    winrt::Windows::UI::Xaml::FrameworkElement m_widget{nullptr};
-    winrt::Windows::UI::Xaml::FrameworkElement m_reservedButton{nullptr};
+    winrt::Windows::UI::Xaml::Controls::Grid m_root{nullptr};
+    winrt::Windows::UI::Xaml::Controls::Canvas m_host{nullptr};
+    Element m_taskbarFrame{nullptr}, m_trayFrame{nullptr}, m_repeater{nullptr}, m_widget{nullptr};
+    winrt::event_token m_rootToken{}, m_taskbarToken{}, m_trayToken{}, m_repeaterToken{};
     winrt::Windows::UI::Xaml::Thickness m_originalMargin{};
-    winrt::event_token m_layoutToken{};
-    std::int32_t m_preferredGap = -1, m_gap = -1, m_previewGap = -1;
-    std::int32_t m_reservedGap = -1;
-    double m_reservedWidth = 0;
-    double m_reservationAdded = 0;
+    winrt::Windows::UI::Xaml::HorizontalAlignment m_originalHorizontal{};
+    winrt::Windows::UI::Xaml::VerticalAlignment m_originalVertical{};
+    winrt::Windows::UI::Xaml::Visibility m_originalVisibility{winrt::Windows::UI::Xaml::Visibility::Visible};
+    winrt::Windows::Foundation::IInspectable m_originalTag{nullptr};
+    double m_originalLeft = 0, m_originalTop = 0;
+    std::int32_t m_preferredOffset = central_taskbar_geometry::kDefaultOffset;
+    std::int32_t m_previewOffset = -1;
     bool m_busy = false;
 };
