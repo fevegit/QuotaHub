@@ -75,7 +75,7 @@ try {
         Copy-Item -LiteralPath (Join-Path $root 'packaging\QuotaHub.iss') -Destination $iss
         & $InnoCompiler $iss
         if ($LASTEXITCODE -ne 0) { throw 'Installer compilation failed. Portable ZIP is still available.' }
-        $setup = Join-Path $out "QuotaHub-$version-windows-x64-setup.exe"
+        $setup = Join-Path $out "QuotaHub-$version-windows-x64-native-preview-setup.exe"
         if (-not (Test-Path -LiteralPath $setup -PathType Leaf)) { throw 'Installer output missing.' }
         $artifacts += $setup
     }
