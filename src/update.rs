@@ -5,10 +5,10 @@
 //!  * every release asset must come from `https://github.com/<REPO>/releases/download/`, and
 //!    every redirect must stay on HTTPS and on GitHub's own hosts;
 //!  * the release must have SHA256SUMS.txt listing the setup, and the setup's SHA-256 must match;
-//!  * when this build carries a release-signing public key (see scripts/new-signing-key.ps1),
-//!    SHA256SUMS.txt must also carry a valid ECDSA P-256 signature (SHA256SUMS.txt.sig) made with
-//!    the matching private key. Checksums from the same place as the file only catch a broken
-//!    download; the signature also catches a release someone else uploaded;
+//!  * a release-signing public key must be configured in the build, and SHA256SUMS.txt must carry
+//!    a valid ECDSA P-256 signature (SHA256SUMS.txt.sig) made with the matching private key;
+//!    builds without a key refuse remote updates. Checksums from the same place as the file only
+//!    catch a broken download; the signature also catches a release someone else uploaded;
 //!  * the downloaded file stays open, with writing and deleting denied, from the hash check until
 //!    the setup has started, so it cannot be swapped in between.
 //!
@@ -32,7 +32,7 @@ pub const UPDATES_ENABLED: bool = false;
 /// Maximum response size accepted.
 const MAX_BODY: usize = 64 * 1024 * 1024;
 /// Public key (X || Y, 64 bytes, hex) of the release-signing key, set at build time from
-/// `release-signing.pub` when that file exists. None: releases are checked with SHA-256 only.
+/// `release-signing.pub`. Missing key: remote update verification refuses the release.
 const RELEASE_KEY_HEX: Option<&str> = option_env!("QUOTAHUB_RELEASE_KEY");
 
 #[derive(Clone, Debug, PartialEq)]
