@@ -4,6 +4,8 @@ param([string]$OutputDirectory, [string]$InnoCompiler, [switch]$NativePreview, [
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 $version = '0.43.0'
+$sourceCommit = (git -C $root rev-parse HEAD).Trim()
+if ($LASTEXITCODE -ne 0) { throw 'Could not identify source commit.' }
 $target = 'x86_64-pc-windows-msvc'
 $suffix = if ($NativePreview) { '-native-preview' } else { '' }
 if ($NativePreview) {
@@ -70,7 +72,7 @@ New-Item -ItemType Directory -Path $resPayload -Force | Out-Null
         # DLL and host executable above enter the payload.
     }
     $channel = if ($NativePreview) { 'native-preview' } else { 'tray' }
-    [ordered]@{ schema = 1; product = 'QuotaHub'; version = $version; channel = $channel; architecture = 'windows-x64' } | ConvertTo-Json -Compress | Set-Content -LiteralPath (Join-Path $payload 'package.json') -Encoding ascii
+    [ordered]@{ schema = 1; product = 'QuotaHub'; version = $version; sourceCommit = $sourceCommit; channel = $channel; architecture = 'windows-x64'; remoteUpdatesEnabled = $false } | ConvertTo-Json -Compress | Set-Content -LiteralPath (Join-Path $payload 'package.json') -Encoding ascii
     # Include corresponding source, license and exact resolved Cargo dependencies list.
     # Explicit allowlist: never include local history, build logs, PDBs, target or .git.
     $source = Join-Path $out 'source-stage'
