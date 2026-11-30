@@ -1,4 +1,4 @@
-QuotaHub 0.42.0 - Windows x64 packaging preview
+QuotaHub 0.43.0 - Windows x64 packaging preview
 
 Extract the entire portable ZIP to a writable folder and double-click QuotaHub.exe,
 or run the optional setup program. No Rust, compiler or manual PowerShell needed.

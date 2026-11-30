@@ -1,14 +1,10 @@
 # Changelog
 
-## 0.42.0 — 2026-11-29
+## 0.43.0 — local publication candidate
 
-- Current development candidate; no public release has been made from this
-  preparation branch.
-- Hardened offline package verification and staging, including SHA-256,
-  channel/version checks, strict archive allowlists, bounded extraction, and
-  rollback-safe staging.
-- Added tests for the eleven updater validation cases.
-- Preserved tray fallback and the guarded native XAML preview. Remote updates
-  remain disabled.
+- Added guarded native taskbar placement, safe tray fallback, and an isolated per-user package flow.
+- Hardened offline package staging and activation recovery; retained authenticated update checks in source.
+- Remote update access remains disabled until an official repository and public key are configured.
+- This candidate is limited to the documented Windows build and exact taskbar symbols; it is not a general Windows compatibility release.
 
-Earlier development and compatibility notes are in `README.md`.
+Earlier development notes are preserved in the repository history.
