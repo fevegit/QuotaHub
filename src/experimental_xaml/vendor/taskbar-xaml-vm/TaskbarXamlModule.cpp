@@ -71,6 +71,7 @@ DWORD g_taskbarThread = 0;
 unsigned int g_failures = 0;
 bool g_disabled = false;
 std::wstring g_logPath;
+bool g_treeRejectLogged = false;
 using SurfaceLogGate = quotahub::diagnostics::StableDiagnosticGate<12>;
 SurfaceLogGate g_visibleLog, g_geometryLog;
 
@@ -96,6 +97,16 @@ void Log(wchar_t const* eventName, HRESULT hr = S_OK) noexcept {
     DWORD written = 0;
     if (encodedBytes > 1) (QuotaHubLogRoom(file, static_cast<DWORD>(encodedBytes - 1), (FAILED(hr) || wcscmp(eventName,L"detach")==0 || wcscmp(eventName,L"circuit-open")==0) ? 9 : 8) && WriteFile(file, utf8, static_cast<DWORD>(encodedBytes - 1), &written, nullptr));
     CloseHandle(file);
+}
+
+void LogTaskbarTreeReject(wchar_t const* reason, std::wstring const& detail = {}) noexcept {
+    if (g_treeRejectLogged) return;
+    g_treeRejectLogged = true;
+    try {
+        std::wstring eventName(reason);
+        if (!detail.empty()) eventName += L":" + detail.substr(0, 96);
+        Log(eventName.c_str(), HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED));
+    } catch (...) { Log(reason, HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED)); }
 }
 
 void LogSurface(wchar_t const* stage, HRESULT hr, RECT const* rect = nullptr) noexcept {
@@ -531,7 +542,7 @@ HRESULT FindTaskbarTray(UIElement const& root, FrameworkElement& result) {
         for (int i = static_cast<int>(count) - 1; i >= 0; --i)
             pending.push_back(VisualTreeHelper::GetChild(node, i));
     }
-    if (!found) return HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
+    if (!found) { LogTaskbarTreeReject(L"taskbar-tree-missing-tray"); return HRESULT_FROM_WIN32(ERROR_NOT_FOUND); }
 
     unsigned int anchorCount = 0;
     auto countDirectAnchors = [&](auto const& children) {
@@ -542,17 +553,33 @@ HRESULT FindTaskbarTray(UIElement const& root, FrameworkElement& result) {
     };
     if (auto grid = found.try_as<Grid>()) countDirectAnchors(grid.Children());
     else if (auto stack = found.try_as<StackPanel>()) countDirectAnchors(stack.Children());
-    else return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
-    if (anchorCount != 1) return HRESULT_FROM_WIN32(anchorCount ? ERROR_DUP_NAME : ERROR_NOT_FOUND);
+    else { LogTaskbarTreeReject(L"taskbar-tree-unsupported-tray-container"); return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED); }
+    if (anchorCount != 1) { LogTaskbarTreeReject(anchorCount ? L"taskbar-tree-duplicate-anchor" : L"taskbar-tree-missing-anchor"); return HRESULT_FROM_WIN32(anchorCount ? ERROR_DUP_NAME : ERROR_NOT_FOUND); }
     auto repeaterParent = taskRepeater ? VisualTreeHelper::GetParent(taskRepeater).try_as<Grid>() : nullptr;
-    if (!frameGrid || !taskbarFrame || !systemTrayFrame || !taskRepeater || !repeaterParent || repeaterParent != frameGrid ||
-        VisualTreeHelper::GetParent(taskbarFrame) != root || VisualTreeHelper::GetParent(systemTrayFrame) != root ||
-        winrt::get_class_name(taskRepeater) != L"Microsoft.UI.Xaml.Controls.ItemsRepeater")
+    if (!frameGrid || !taskbarFrame || !taskRepeater || !repeaterParent) {
+        std::wstring missing;
+        if (!frameGrid) missing += L"RootGrid;";
+        if (!taskbarFrame) missing += L"TaskbarFrame;";
+        if (!taskRepeater) missing += L"TaskbarFrameRepeater;";
+        if (!repeaterParent) missing += L"RepeaterParent;";
+        LogTaskbarTreeReject(L"taskbar-tree-required-element-missing", missing);
         return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
+    }
+    if (repeaterParent != frameGrid || VisualTreeHelper::GetParent(taskbarFrame) != root) {
+        LogTaskbarTreeReject(L"taskbar-tree-parent-mismatch");
+        return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
+    }
+    const auto repeaterClass = winrt::get_class_name(taskRepeater);
+    if (repeaterClass != L"Microsoft.UI.Xaml.Controls.ItemsRepeater") {
+        LogTaskbarTreeReject(L"taskbar-tree-repeater-class", std::wstring(repeaterClass.c_str()));
+        return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
+    }
     g_taskbarFrameGrid = frameGrid;
     g_taskbarFrameRepeater = taskRepeater;
     g_taskbarFrame = taskbarFrame;
-    g_systemTrayFrame = systemTrayFrame;
+    // The named tray Grid is the measured interactive region. Some supported taskbar
+    // builds omit the outer SystemTrayFrame wrapper from the XAML tree.
+    g_systemTrayFrame = found;
     g_rootContent = root;
     result = found;
     return S_OK;

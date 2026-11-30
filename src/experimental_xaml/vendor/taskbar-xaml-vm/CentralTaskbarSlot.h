@@ -38,7 +38,7 @@ public:
         if (IsAttached() || !rootContent || !taskbarFrame || !trayFrame || !repeater || members.empty() ||
             members.size() != preferredOffsets.size() ||
             VisualTreeHelper::GetParent(taskbarFrame) != rootContent ||
-            VisualTreeHelper::GetParent(trayFrame) != rootContent) return false;
+            !IsDescendant(rootContent, trayFrame)) return false;
         try {
             m_root = rootContent;
             m_taskbarFrame = taskbarFrame;
@@ -224,6 +224,19 @@ public:
     }
 
 private:
+    static bool IsDescendant(Element const& root, Element const& candidate) noexcept {
+        using namespace winrt::Windows::UI::Xaml::Media;
+        if (!root || !candidate) return false;
+        try {
+            winrt::Windows::UI::Xaml::DependencyObject current = candidate;
+            for (unsigned int depth = 0; depth < 64 && current; ++depth) {
+                if (current == root) return true;
+                current = VisualTreeHelper::GetParent(current);
+            }
+        } catch (...) { }
+        return false;
+    }
+
     struct Original {
         Element element{nullptr};
         winrt::Windows::UI::Xaml::Thickness margin{};
