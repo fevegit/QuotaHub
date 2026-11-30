@@ -16,7 +16,7 @@ QuotaHub es un proyecto comunitario independiente. No es un producto oficial de 
 
 ## Descarga e instalación
 
-El instalador nativo y el ZIP portable de la versión 0.43.0 están preparados para revisión. La dirección aprobada es [fevegit/QuotaHub](https://github.com/fevegit/QuotaHub); el repositorio todavía no se ha creado, así que no hay URL pública. El primer lanzamiento será Public Preview cuando se revise. Ambos paquetes incluyen el host/adaptador nativo y el fallback a la bandeja; no son paquetes tray-only.
+El instalador nativo y el ZIP portable de QuotaHub 0.43.0 están disponibles en la [release Native Public Preview](https://github.com/fevegit/QuotaHub/releases/tag/v0.43.0). Ambos paquetes incluyen el host/adaptador nativo y el fallback a la bandeja; no son paquetes tray-only.
 
 El instalador es por usuario y no requiere administrador. El instalador y el ejecutable portable no tienen firma Authenticode oficial. Windows puede mostrar su aviso habitual de editor o SmartScreen; no desactives las protecciones de Windows.
 
@@ -39,13 +39,13 @@ La vista nativa se validó únicamente en Windows 11 Pro x64, compilación 26300
 En una muestra inactiva de 30 segundos, el 30 de noviembre de 2026, mientras BatteryHub también se ejecutaba en Windows 11 Pro x64 compilación 26300, la aplicación y el host nativo de QuotaHub sumaron **29,13 MB de working set**. `Get-Process` no registró un delta de CPU en ese intervalo. Es una única muestra breve, no un benchmark ni una garantía; no se midieron escrituras en disco y se excluyen Explorer y otras aplicaciones.
 ## Actualizaciones
 
-Las actualizaciones remotas están desactivadas hasta configurar un repositorio oficial y una clave pública de firma. El actualizador valida manifiestos firmados, SHA-256, activación transaccional y recuperación; todavía no hay repositorio ni clave de publicación configurados. No incluyas credenciales, historiales de cuotas ni rutas personales en informes públicos.
+Las actualizaciones remotas siguen desactivadas hasta configurar una clave de publicación; crear este repositorio no las activa. El actualizador valida manifiestos firmados, SHA-256, activación transaccional y recuperación. La revisión de Codex Security está bloqueada antes del modelado de amenazas, así que no es una auditoría completa. No incluyas credenciales, historiales de cuotas ni rutas personales en informes públicos.
 
 ## Gratis, comunidad y contribuciones
 
 QuotaHub es gratuito y de código abierto bajo GPL-3.0-or-later. No tiene funciones de pago, suscripciones, anuncios ni donaciones obligatorias. Las donaciones serán voluntarias si se configura una cuenta oficial; actualmente no hay enlace de donación.
 
-Es un proyecto personal con tiempo de mantenimiento limitado. Se aceptan informes de errores, sugerencias y pull requests. Revisaré las contribuciones cuando tenga disponibilidad y antes de fusionarlas. Envíalos mediante las [plantillas de QuotaHub](https://github.com/fevegit/QuotaHub/issues/new/choose) una vez que el repositorio esté disponible. Consulta [CONTRIBUTING.md](CONTRIBUTING.md).
+Es un proyecto personal con tiempo de mantenimiento limitado. Se aceptan informes de errores, sugerencias y pull requests. Revisaré las contribuciones cuando tenga disponibilidad y antes de fusionarlas. Envíalos mediante las [plantillas de QuotaHub](https://github.com/fevegit/QuotaHub/issues/new/choose). Consulta [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Créditos y licencia
 

@@ -16,7 +16,7 @@ QuotaHub is an independent community project. It is not an official OpenAI produ
 
 ## Download
 
-The v0.43.0 native-preview installer and portable ZIP are prepared for review. The approved project address is [fevegit/QuotaHub](https://github.com/fevegit/QuotaHub); the repository has not been created, so no public release or download URL exists yet. The packages include the native host/adapter and tray fallback; they are not tray-only packages. The first release is planned as Public Preview after review.
+The v0.43.0 Native Public Preview installer and portable ZIP are available on the [GitHub release page](https://github.com/fevegit/QuotaHub/releases/tag/v0.43.0). Both packages include the native host/adapter and tray fallback; they are not tray-only packages.
 
 The per-user installer does not require administrator rights. The installer and portable executable do not have an official Authenticode signature. Windows may show its normal publisher or SmartScreen notice; do not disable Windows protections.
 
@@ -43,7 +43,7 @@ QuotaHub launches the locally installed Codex app-server over standard input/out
 In a 30-second idle sample on 30 November 2026, while BatteryHub was also running on Windows 11 Pro x64 build 26300, QuotaHub's app and native host had a combined **29.13 MB working set**. No CPU delta was reported at `Get-Process` resolution in that interval. This is a single short sample, not a benchmark or guarantee; it did not measure disk writes and excludes Explorer and other applications.
 ## Updates and security
 
-Remote update access is disabled until an official repository and public signing key are configured. The updater verifies signed local manifests and package SHA-256 and supports transactional activation/recovery, but no production remote release key or repository is configured. See [SECURITY.md](SECURITY.md), [dependency review](docs/DEPENDENCY-AUDIT.md), and the [targeted security review](packaging/SECURITY-REVIEW.md).
+Remote update access remains disabled until a production signing key is configured; creating this repository does not enable it. The updater verifies signed local manifests and package SHA-256 and supports transactional activation/recovery. See [SECURITY.md](SECURITY.md), [dependency review](docs/DEPENDENCY-AUDIT.md), and the [targeted security review](packaging/SECURITY-REVIEW.md). The Codex Security run is blocked before threat modeling, so this is not a completed audit.
 
 ## Free & Open Source
 
@@ -51,7 +51,7 @@ QuotaHub is free and open source under GPL-3.0-or-later. There are no paid featu
 
 ## Community & Contributions
 
-This is a personal project maintained in spare time, with AI-assisted development. Time is limited, so immediate replies or fixes cannot be guaranteed. Bug reports, suggestions, and pull requests are welcome. I review contributions when I have time, before merging. Use the [QuotaHub issue templates](https://github.com/fevegit/QuotaHub/issues/new/choose) once the approved repository is available. See [CONTRIBUTING.md](CONTRIBUTING.md). Do not include credentials, quota logs, private account information, or personal paths in public reports.
+This is a personal project maintained in spare time, with AI-assisted development. Time is limited, so immediate replies or fixes cannot be guaranteed. Bug reports, suggestions, and pull requests are welcome. I review contributions when I have time, before merging. Use the [QuotaHub issue templates](https://github.com/fevegit/QuotaHub/issues/new/choose). See [CONTRIBUTING.md](CONTRIBUTING.md). Do not include credentials, quota logs, private account information, or personal paths in public reports.
 
 ## Credits and license
 
