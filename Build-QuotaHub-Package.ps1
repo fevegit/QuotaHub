@@ -38,14 +38,24 @@ try {
     Copy-Item -LiteralPath (Join-Path $bin 'quotahub.exe') -Destination (Join-Path $run 'QuotaHub-Xaml.exe')
     $resPayload = Join-Path $payload 'res'
 New-Item -ItemType Directory -Path $resPayload -Force | Out-Null
-Copy-Item -LiteralPath (Join-Path $root 'res\quotahub.ico') -Destination $resPayload
-Copy-Item -LiteralPath (Join-Path $root 'res\publication-taskbar-candidates.png') -Destination $resPayload
+    Copy-Item -LiteralPath (Join-Path $root 'res\quotahub.ico') -Destination $resPayload
+    Copy-Item -LiteralPath (Join-Path $root 'res\publication-taskbar-candidates.png') -Destination $resPayload
     foreach ($name in @('LICENSE','README.md','README.es.md','RELEASE_NOTES.md','Start-QuotaHub-Ready.ps1','Set-QuotaHub-Startup.ps1','Stop-QuotaHub-Xaml.ps1','Prepare-QuotaHub-Update.ps1')) {
         Copy-Item -LiteralPath (Join-Path $root $name) -Destination $payload
     }
     Copy-Item -LiteralPath (Join-Path $root 'scripts\Resolve-Codex.ps1') -Destination $scripts
     Copy-Item -LiteralPath (Join-Path $root 'packaging\USER-README.txt') -Destination $payload
-    if ($NativePreview) {
+    foreach ($name in @('SECURITY.md','THIRD_PARTY_NOTICES.md','CONTRIBUTING.md')) {
+        Copy-Item -LiteralPath (Join-Path $root $name) -Destination $payload
+    }
+    $docsPayload = Join-Path $payload 'docs'
+    New-Item -ItemType Directory -Path $docsPayload | Out-Null
+    foreach ($name in @('COMPATIBILITY.md','DEPENDENCY-AUDIT.md')) {
+        Copy-Item -LiteralPath (Join-Path $root "docs\$name") -Destination $docsPayload
+    }
+    $packagingPayload = Join-Path $payload 'packaging'
+    New-Item -ItemType Directory -Path $packagingPayload | Out-Null
+    Copy-Item -LiteralPath (Join-Path $root 'packaging\SECURITY-REVIEW.md') -Destination $packagingPayload    if ($NativePreview) {
         Copy-Item -LiteralPath (Join-Path $root 'scripts\Get-QuotaHubSymbols.ps1') -Destination $scripts
         $hostStage = Join-Path $out 'native-build'
         & "$root\scripts\Build-ExperimentalXaml.ps1" -PdbPath $PdbPath -OutputDirectory $hostStage
