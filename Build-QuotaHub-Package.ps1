@@ -53,8 +53,8 @@ try {
         }
         Copy-Item -LiteralPath (Join-Path $root 'Enable-QuotaHub-NativePreview.ps1') -Destination $payload
         Copy-Item -LiteralPath (Join-Path $root 'packaging\NATIVE-README.txt') -Destination (Join-Path $payload 'USER-README.txt') -Force
-        # The local PDB is required for building/testing, never redistributed.
-        Remove-Item -LiteralPath (Join-Path $hostStage 'Taskbar.pdb') -Force
+        # The local PDB stays in maintainer-only build staging; only the adapter
+        # DLL and host executable above enter the payload.
     }
     $channel = if ($NativePreview) { 'native-preview' } else { 'tray' }
     [ordered]@{ schema = 1; product = 'QuotaHub'; version = $version; channel = $channel; architecture = 'windows-x64' } | ConvertTo-Json -Compress | Set-Content -LiteralPath (Join-Path $payload 'package.json') -Encoding ascii
