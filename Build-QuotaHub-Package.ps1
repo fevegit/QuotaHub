@@ -57,7 +57,8 @@ New-Item -ItemType Directory -Path $resPayload -Force | Out-Null
     }
     $packagingPayload = Join-Path $payload 'packaging'
     New-Item -ItemType Directory -Path $packagingPayload | Out-Null
-    Copy-Item -LiteralPath (Join-Path $root 'packaging\SECURITY-REVIEW.md') -Destination $packagingPayload    if ($NativePreview) {
+    Copy-Item -LiteralPath (Join-Path $root 'packaging\SECURITY-REVIEW.md') -Destination $packagingPayload
+    if ($NativePreview) {
         Copy-Item -LiteralPath (Join-Path $root 'scripts\Get-QuotaHubSymbols.ps1') -Destination $scripts
         $hostStage = Join-Path $out 'native-build'
         & "$root\scripts\Build-ExperimentalXaml.ps1" -PdbPath $PdbPath -OutputDirectory $hostStage
