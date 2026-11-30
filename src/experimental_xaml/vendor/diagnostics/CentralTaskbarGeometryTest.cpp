@@ -41,5 +41,27 @@ int main() {
     CHECK(!ResolvePair({1000.0, 1239.0}, 120.0, 2048, 120.0, 2048, p));
     CHECK(DesiredLeft({539.0, 1553.0}, 120.0, 1024) <
            DesiredLeft({1000.0, 1553.0}, 120.0, 1024));
+
+    std::vector<PlacementInput> modules{{0, 11, 80.0, 2048}, {0, 12, 80.0, 2048},
+                                        {1, 21, 80.0, 2048}, {1, 22, 80.0, 2048}};
+    std::vector<PlacementOutput> output;
+    CHECK(ResolvePlacements({500.0, 1000.0}, modules, output));
+    CHECK(output.size() == 4);
+    CHECK(std::abs(output[0].left - 590.0) < 0.1 &&
+          std::abs(output[3].left + 80.0 - 910.0) < 0.1);
+    for (std::size_t i = 1; i < output.size(); ++i)
+        CHECK(output[i - 1].left + 80.0 <= output[i].left + 0.01);
+    CHECK(output[0].key == 11 && output[1].key == 12);
+    CHECK(output[2].key == (0x8000000000000000ULL | 21) &&
+          output[3].key == (0x8000000000000000ULL | 22));
+    modules[0].offset = 0;
+    modules[1].offset = 4095;
+    modules[2].offset = 1024;
+    modules[3].offset = 3072;
+    CHECK(ResolvePlacements({500.0, 1000.0}, modules, output));
+    CHECK(output.size() == 4);
+    for (std::size_t i = 1; i < output.size(); ++i)
+        CHECK(output[i - 1].left + 80.0 <= output[i].left + 0.01);
+    CHECK(!ResolvePlacements({500.0, 799.0}, modules, output));
     return 0;
 }
