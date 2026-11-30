@@ -15,6 +15,9 @@ pub struct Layout {
 }
 impl Default for Layout { fn default()->Self {Self{individual:false,vertical:false,icons:true,reverse:false,unlocked:true,group_anchor:-1,central_position:false,app_gap:-1,anchors:[-1;2]}} }
 impl Layout {
+    pub fn set_grouped(&mut self, vertical: bool) { self.individual = false; self.vertical = vertical; }
+    pub fn set_individual(&mut self) { self.individual = true; self.vertical = false; }
+    pub fn toggle_central_position(&mut self) { self.central_position = !self.central_position; self.app_gap = -1; }
     pub fn normalized(mut self) -> Self { self.group_anchor=valid_anchor(self.group_anchor); self.app_gap=valid_anchor(self.app_gap); self.anchors=self.anchors.map(valid_anchor); self }
     pub fn after_batteryhub(&mut self) { self.group_anchor=4095; self.anchors=[4095;2]; }
     pub fn order(self) -> [usize;2] { if self.reverse {[1,0]} else {[0,1]} }
@@ -38,6 +41,7 @@ impl Layout {
 fn valid_anchor(v:i32)->i32 {if (-1..4096).contains(&v){v}else{-1}}
 #[cfg(test)] mod tests {use super::*;
 #[test] fn grouped_and_individual_are_exclusive(){let l=Layout{vertical:true,individual:true,..Layout::default()};assert!(!l.stacked());assert!(Layout{individual:false,..l}.stacked());}
+#[test] fn central_position_is_independent_from_grouped_and_individual_layouts(){let mut l=Layout{central_position:true,app_gap:12,..Layout::default()};l.set_individual();assert!(l.central_position&&l.individual);l.set_grouped(false);assert!(l.central_position&&!l.individual);l.set_individual();l.toggle_central_position();assert!(!l.central_position&&l.individual);assert_eq!(l.app_gap,-1);}
 #[test] fn grouped_drop_requires_unlock(){let mut l=Layout{unlocked:false,..Layout::default()};assert!(!l.group_drop(3));l.unlocked=true;assert!(l.group_drop(3));assert_eq!(l.group_anchor,3);assert!(!l.group_drop(65535));}
 #[test] fn module_anchors_follow_quota_identity(){let mut l=Layout{individual:true,unlocked:true,..Layout::default()};assert!(l.module_drop(0,3));assert!(l.module_drop(1,3|(1<<16)|(1<<23)));assert_eq!(l.order(),[1,0]);assert_eq!(l.anchors,[3,3]);assert!(l.module_drop(0,5));assert_eq!(l.anchors,[3,5]);}
 #[test] fn invalid_positions_recover(){let mut l=Layout{anchors:[-99,9000],group_anchor:9000,..Layout::default()}.normalized();assert_eq!(l.anchors,[-1,-1]);assert_eq!(l.group_anchor,-1);l.reverse=true;l.reset_position();assert_eq!(l,Layout::default());}
