@@ -20,9 +20,11 @@ impl Layout {
     pub fn toggle_central_position(&mut self) { self.central_position = !self.central_position; self.app_gap = -1; }
     pub fn normalized(mut self) -> Self { self.group_anchor=valid_anchor(self.group_anchor); self.app_gap=valid_anchor(self.app_gap); self.anchors=self.anchors.map(valid_anchor); self }
     pub fn after_batteryhub(&mut self) { self.group_anchor=4095; self.anchors=[4095;2]; }
+    pub fn after_tray_chevron(&mut self) { self.central_position=false; self.group_anchor=-1; self.app_gap=-1; self.anchors=[-1;2]; }
+    pub fn is_after_tray_chevron(&self) -> bool { !self.central_position && self.group_anchor==-1 && (!self.individual || self.anchors==[-1;2]) }
     pub fn order(self) -> [usize;2] { if self.reverse {[1,0]} else {[0,1]} }
     pub fn stacked(self) -> bool { self.vertical && !self.individual }
-    pub fn reset_position(&mut self) { self.group_anchor=-1; self.app_gap=-1; self.anchors=[-1;2]; self.reverse=false; self.unlocked=true; }
+    pub fn reset_position(&mut self) { self.central_position=false; self.group_anchor=-1; self.app_gap=-1; self.anchors=[-1;2]; self.reverse=false; self.unlocked=true; }
     pub fn group_drop(&mut self, raw:usize) -> bool {
         if !self.unlocked || self.individual || raw>=4096 {return false;}
         self.group_anchor=raw as i32; true
@@ -47,7 +49,9 @@ fn valid_anchor(v:i32)->i32 {if (-1..4096).contains(&v){v}else{-1}}
 #[test] fn invalid_positions_recover(){let mut l=Layout{anchors:[-99,9000],group_anchor:9000,..Layout::default()}.normalized();assert_eq!(l.anchors,[-1,-1]);assert_eq!(l.group_anchor,-1);l.reverse=true;l.reset_position();assert_eq!(l,Layout::default());}
 }
 
-#[cfg(test)] mod peer_tests {use super::*; #[test] fn default_icons_unlocked_and_peer_anchor_roundtrips(){let mut l=Layout::default();assert!(l.icons&&l.unlocked);l.after_batteryhub();assert_eq!(l.group_anchor,4095);assert_eq!(l.anchors,[4095,4095]);let json=serde_json::to_string(&l).unwrap();assert_eq!(serde_json::from_str::<Layout>(&json).unwrap().normalized(),l);assert!(l.group_drop(4095));l.individual=true;assert!(l.module_drop(1,4095));l.reset_position();assert!(l.unlocked);}}
+#[cfg(test)] mod peer_tests {use super::*; #[test] fn default_icons_unlocked_and_peer_anchor_roundtrips(){let mut l=Layout::default();assert!(l.icons&&l.unlocked);l.after_batteryhub();assert_eq!(l.group_anchor,4095);assert_eq!(l.anchors,[4095,4095]);let json=serde_json::to_string(&l).unwrap();assert_eq!(serde_json::from_str::<Layout>(&json).unwrap().normalized(),l);assert!(l.group_drop(4095));l.individual=true;assert!(l.module_drop(1,4095));l.reset_position();assert!(l.unlocked);}
+#[test] fn tray_chevron_position_restores_the_legacy_side_slot_without_resetting_layout(){let mut l=Layout{individual:true,reverse:true,unlocked:false,group_anchor:8,central_position:true,app_gap:2,anchors:[4,6],..Layout::default()};l.after_tray_chevron();assert!(l.is_after_tray_chevron());assert!(l.individual&&l.reverse&&!l.unlocked);assert_eq!(l.group_anchor,-1);assert_eq!(l.app_gap,-1);assert_eq!(l.anchors,[-1,-1]);}}
+#[cfg(test)] mod reset_tests {use super::*; #[test] fn reset_leaves_central_mode_and_restores_after_chevron(){let mut l=Layout{individual:true,central_position:true,group_anchor:9,app_gap:3,anchors:[2,4],..Layout::default()};l.reset_position();assert!(!l.central_position);assert!(l.is_after_tray_chevron());assert!(l.individual&&l.unlocked);}}
 
 /// BatteryHub horizontal strip height (physical pixels), bounded by our bridge protocol.
 pub fn taskbar_surface_height(measured:i32,dpi:u32)->i32 {

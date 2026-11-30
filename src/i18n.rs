@@ -39,6 +39,7 @@ impl Language { pub fn tr<'a>(self,s:&'a str)->&'a str { if self==Self::English 
     "Appearance" => "Apariencia",
     "Lock widget position" => "Bloquear posición",
     "Place after BatteryHub" => "Colocar tras BatteryHub",
+    "After system tray arrow" => "Tras la flecha de notificaciones",
     "Reset position" => "Restablecer posición",
     "Position" => "Posición",
     "30 seconds" => "30 segundos",
