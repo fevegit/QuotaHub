@@ -12,11 +12,11 @@
 
 Uso OpenAI Codex con frecuencia y quería consultar mis límites de uso sin abrir otra ventana. Inspirado por BatteryHub, adapté parte de su renderizado e integración con la barra de tareas para crear un monitor compacto de cuotas. OpenAI Codex se utilizó como asistente de desarrollo.
 
-QuotaHub es un proyecto comunitario independiente. No es un producto oficial de OpenAI ni está afiliado o respaldado por OpenAI. BatteryHub y QuotaHub son aplicaciones separadas y ninguna depende de la otra.
+QuotaHub es un proyecto comunitario independiente. No es un producto oficial de OpenAI ni está afiliado o respaldado por OpenAI. BatteryHub y QuotaHub son aplicaciones separadas y ninguna depende de la otra. Proyecto hermano: [BatteryHub](https://github.com/fevegit/BatteryHub).
 
 ## Descarga e instalación
 
-El instalador nativo y el ZIP portable de la versión 0.43.0 están preparados para revisión. Todavía no existe una publicación ni una URL pública. Ambos paquetes incluyen el host/adaptador nativo y el fallback a la bandeja; no son paquetes tray-only.
+El instalador nativo y el ZIP portable de la versión 0.43.0 están preparados para revisión. La dirección aprobada es [fevegit/QuotaHub](https://github.com/fevegit/QuotaHub); el repositorio todavía no se ha creado, así que no hay URL pública. El primer lanzamiento será Public Preview cuando se revise. Ambos paquetes incluyen el host/adaptador nativo y el fallback a la bandeja; no son paquetes tray-only.
 
 El instalador es por usuario y no requiere administrador. El instalador y el ejecutable portable no tienen firma Authenticode oficial. Windows puede mostrar su aviso habitual de editor o SmartScreen; no desactives las protecciones de Windows.
 
@@ -45,7 +45,7 @@ Las actualizaciones remotas están desactivadas hasta configurar un repositorio 
 
 QuotaHub es gratuito y de código abierto bajo GPL-3.0-or-later. No tiene funciones de pago, suscripciones, anuncios ni donaciones obligatorias. Las donaciones serán voluntarias si se configura una cuenta oficial; actualmente no hay enlace de donación.
 
-Es un proyecto personal con tiempo de mantenimiento limitado. Se aceptan informes de errores y pull requests; todas las contribuciones se revisan antes de fusionarse. Consulta [CONTRIBUTING.md](CONTRIBUTING.md).
+Es un proyecto personal con tiempo de mantenimiento limitado. Se aceptan informes de errores, sugerencias y pull requests. Revisaré las contribuciones cuando tenga disponibilidad y antes de fusionarlas. Envíalos mediante las [plantillas de QuotaHub](https://github.com/fevegit/QuotaHub/issues/new/choose) una vez que el repositorio esté disponible. Consulta [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Créditos y licencia
 

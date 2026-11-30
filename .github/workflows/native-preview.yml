@@ -1,0 +1,58 @@
+name: Build native preview artifacts
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quotahub-native-preview-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  native-preview:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    # Dedicated runner: native adapter symbols and layout are pinned to this Windows build.
+    runs-on: [self-hosted, Windows, X64, native-preview-26300.9818]
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@92e73e19cbfb3981e63ef478a16f95f415e634d3 # 1.99.0
+        with:
+          targets: x86_64-pc-windows-msvc
+      - name: Verify the native build host
+        shell: pwsh
+        run: |
+          $version = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+          if ($version.CurrentBuildNumber -ne '26300' -or $version.UBR -ne 9818) { throw 'Unsupported Windows build.' }
+          $taskbar = Join-Path $env:SystemRoot 'System32\taskbar.dll'
+          $hash = (Get-FileHash -LiteralPath $taskbar -Algorithm SHA256).Hash
+          if ($hash -ne 'A52F99F7BE8CC1EE360025D1C06C1480A489B1D309BEF230C05EB21A106CCF34') { throw 'Unsupported taskbar.dll.' }
+          if (-not (Test-Path -LiteralPath $env:ISCC_PATH -PathType Leaf)) { throw 'Runner must define ISCC_PATH for Inno Setup.' }
+          if ([IO.Path]::GetFileName($env:ISCC_PATH) -ine 'ISCC.exe') { throw 'ISCC_PATH must point to ISCC.exe.' }
+      - name: Download and verify matching public Microsoft symbols
+        shell: pwsh
+        run: |
+          $symbols = Join-Path $env:RUNNER_TEMP ('QuotaHub-symbols-' + [guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $symbols | Out-Null
+          ./scripts/Get-QuotaHubSymbols.ps1 -Directory $symbols
+          "PDB_PATH=$symbols\Taskbar.pdb" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Build native preview portable and installer
+        shell: pwsh
+        run: |
+          $sha = (git rev-parse --short=12 HEAD).Trim()
+          $dist = Join-Path $env:RUNNER_TEMP "QuotaHub-native-preview-$sha"
+          ./Build-QuotaHub-Package.ps1 -NativePreview -PdbPath $env:PDB_PATH -InnoCompiler $env:ISCC_PATH -OutputDirectory $dist
+          $version = (ConvertFrom-Json (Get-Content "$dist\QuotaHub\package.json" -Raw)).version
+          ./tests/Test-UpdatePreparation.ps1 -Package "$dist\QuotaHub-$version-windows-x64-native-preview-portable.zip" -Channel native-preview
+          Copy-Item PUBLIC-PREVIEW-NOTES.md $dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: QuotaHub-native-preview-${{ github.sha }}
+          path: ${{ runner.temp }}/QuotaHub-native-preview-*/
+          if-no-files-found: error
+

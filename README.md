@@ -12,11 +12,11 @@
 
 I use OpenAI Codex regularly and wanted a simple way to see remaining usage limits without opening another window. Inspired by BatteryHub, I adapted parts of its rendering and native taskbar integration for a lightweight quota monitor. QuotaHub was developed with the assistance of OpenAI Codex.
 
-QuotaHub is an independent community project. It is not an official OpenAI product and is not affiliated with or endorsed by OpenAI. BatteryHub and QuotaHub are separate applications with no required dependency between them.
+QuotaHub is an independent community project. It is not an official OpenAI product and is not affiliated with or endorsed by OpenAI. BatteryHub and QuotaHub are separate applications with no required dependency between them. Its companion project is [BatteryHub](https://github.com/fevegit/BatteryHub).
 
 ## Download
 
-The v0.43.0 native-preview installer and portable ZIP are prepared for review. No public release or download URL exists yet. The packages include the native host/adapter and tray fallback; they are not tray-only packages.
+The v0.43.0 native-preview installer and portable ZIP are prepared for review. The approved project address is [fevegit/QuotaHub](https://github.com/fevegit/QuotaHub); the repository has not been created, so no public release or download URL exists yet. The packages include the native host/adapter and tray fallback; they are not tray-only packages. The first release is planned as Public Preview after review.
 
 The per-user installer does not require administrator rights. The installer and portable executable do not have an official Authenticode signature. Windows may show its normal publisher or SmartScreen notice; do not disable Windows protections.
 
@@ -51,7 +51,7 @@ QuotaHub is free and open source under GPL-3.0-or-later. There are no paid featu
 
 ## Community & Contributions
 
-This is a personal project maintained in spare time, with AI-assisted development. Time is limited, so immediate replies or fixes cannot be guaranteed. Bug reports and pull requests are welcome and are reviewed before merging. See [CONTRIBUTING.md](CONTRIBUTING.md). Do not include credentials, quota logs, private account information, or personal paths in public reports.
+This is a personal project maintained in spare time, with AI-assisted development. Time is limited, so immediate replies or fixes cannot be guaranteed. Bug reports, suggestions, and pull requests are welcome. I review contributions when I have time, before merging. Use the [QuotaHub issue templates](https://github.com/fevegit/QuotaHub/issues/new/choose) once the approved repository is available. See [CONTRIBUTING.md](CONTRIBUTING.md). Do not include credentials, quota logs, private account information, or personal paths in public reports.
 
 ## Credits and license
 

@@ -13,23 +13,20 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@92e73e19cbfb3981e63ef478a16f95f415e634d3 # 1.99.0
         with:
           targets: x86_64-pc-windows-msvc
-      - name: Test and build portable package
+      - name: Test and build Rust targets
         shell: pwsh
         run: |
-          $version = (Select-String -Path Cargo.toml -Pattern '^version = "([^"]+)"').Matches[0].Groups[1].Value
-          ./Build-QuotaHub-Package.ps1 -OutputDirectory "$PWD/dist/ci"
-          $package = "$PWD/dist/ci/QuotaHub-$version-windows-x64-portable.zip"
-          ./tests/Test-UpdatePreparation.ps1 -Package $package -Channel tray
-          Copy-Item $package "$PWD/dist/ci/QuotaHub-windows-x64-portable.zip"
+          cargo test --locked --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { throw 'Rust tests failed.' }
+          cargo build --release --bins --locked --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { throw 'Rust build failed.' }
       - name: Audit locked dependencies
         shell: pwsh
         run: |
-          cargo install cargo-audit --locked
+          cargo install cargo-audit --version 0.23.0 --locked
           cargo audit
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: QuotaHub-windows-x64
-          path: dist/ci/QuotaHub-windows-x64-portable.zip

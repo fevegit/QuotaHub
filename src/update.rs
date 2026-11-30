@@ -23,7 +23,7 @@ use windows::core::{HSTRING, PCWSTR};
 /// GitHub repository the updates come from (owner/name).
 pub const REPO: &str = match option_env!("QUOTAHUB_RELEASE_REPO") {
     Some(value) => value,
-    None => "",
+    None => "fevegit/QuotaHub",
 };
 /// Keep all remote release access off until the official project repository and trust key are set.
 pub const UPDATES_ENABLED: bool = false;

@@ -1,22 +1,10 @@
 # Installer tool licensing
 
-QuotaHub's optional graphical setup script uses Inno Setup. Its official site
-says Inno Setup is free for non-commercial use; it also defines commercial
-users as organizations or individuals doing for-profit work with annual
-revenue above USD 5,000, and says donations to open-source/freeware projects
-count toward that threshold. It requests commercial users purchase a license.
-Recheck the current terms when the project begins accepting donations or when a
-release builder is used commercially:
+QuotaHub's native-preview installer uses Inno Setup. The compiler is a maintainer build tool and is not bundled in the portable package or installed for end users. The local compiler previously confirmed for this workstation is Inno Setup 6.7.3. As of 2026-11-30, the official revision history lists 6.7.4 (2026-10-28), which fixes a RedirectionGuard inheritance issue affecting child processes started by Setup. QuotaHub's optional post-install launch uses Inno Setup's `[Run]` `postinstall` mechanism. Recheck and prefer a current verified compiler before public production distribution.
 
-- <https://jrsoftware.org/inno-setup/purchase>
-- <https://jrsoftware.org/inno-setup/donate>
+The official purchase terms do not ask non-commercial users to buy a license. They define a commercial user as a for-profit organization or individual/freelancer exceeding USD 5,000 annual revenue; monetary donations for open-source/freeware count toward that threshold. The vendor asks commercial users to purchase a license. This personal project currently has no donation account or revenue, so its present non-commercial preparation is below the stated threshold. Reassess if donations are enabled or the use becomes commercial; CI machines that invoke the compiler count as users under the commercial terms.
 
-The project may keep Inno Setup for non-commercial preparation where permitted.
-If the maintainer or build organization reaches the stated threshold, purchase
-the appropriate license or move the build to an alternative such as NSIS. NSIS
-is open source, primarily under zlib/libpng, with component-specific exceptions;
-review its official license and the licenses of any selected plug-ins:
-<https://nsis.sourceforge.io/License>.
+- [Official commercial license terms](https://jrsoftware.org/inno-setup/purchase)
+- [Official Inno Setup revision history](https://jrsoftware.org/files/is6-whatsnew.htm)
 
-These are maintainer tool terms. Inno Setup is not bundled in QuotaHub's
-portable package or installed for end users.
+The GPL obligations for QuotaHub are independent of Inno Setup's maintainer licensing. Include the corresponding source, `LICENSE`, and third-party notices with binary distributions.
