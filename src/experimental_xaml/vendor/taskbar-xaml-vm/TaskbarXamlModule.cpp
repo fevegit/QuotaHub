@@ -293,12 +293,13 @@ bool InsertGroupedSlot() {
 }
 
 bool InsertCentralSlot(FrameworkElement const& widget, std::int32_t preferredGap) {
-    if (!g_taskbarFrameGrid || !g_taskbarFrameRepeater || !widget) return false;
-    if (!g_centralSlot.Insert(g_taskbarFrameGrid, g_taskbarFrameRepeater, widget, preferredGap)) {
-        g_centralSlot.Remove();
-        return false;
-    }
-    return true;
+    // The current RootGrid path has no verified, hit-testable arrange slot. The prior
+    // implementation mutated Taskbar.TaskListButton margins and changed native app layout.
+    // Keep central placement unavailable until the shell exposes a safe insertion point.
+    (void)widget;
+    (void)preferredGap;
+    Log(L"central-slot-disabled-native-layout-not-safe", HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED));
+    return false;
 }
 
 bool ConfigureCentralGroupedSlot() {
@@ -810,7 +811,7 @@ extern "C" HRESULT WINAPI QuotaHubTaskbarXamlSetWidgetLayout(
             if (!InsertCentralSlot(g_widget, desiredGridColumn)) {
                 g_centralPosition = false;
                 if (!InsertGroupedSlot()) return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
-                g_surfaceView->SetDragEnabled(FALSE);
+                g_surfaceView->SetDragEnabled(positionLocked == FALSE && g_slot.AnchorCount() > 1);
                 Log(L"central-slot-unavailable-grouped-fallback");
                 return S_FALSE;
             }
