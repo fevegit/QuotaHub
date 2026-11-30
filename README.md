@@ -38,6 +38,9 @@ A real candidate capture shows QuotaHub running beside BatteryHub. It documents 
 
 QuotaHub launches the locally installed Codex app-server over standard input/output and requests only initialization, account information, and rate-limit data. Its request allowlist excludes inference, reset, and account-change methods. The Codex installation may contact OpenAI services to retrieve the user's account data; QuotaHub does not claim offline operation. Local preferences and history are kept separately under `%LOCALAPPDATA%\QuotaHub`.
 
+## Resource usage
+
+In a 30-second idle sample on 30 November 2026, while BatteryHub was also running on Windows 11 Pro x64 build 26300, QuotaHub's app and native host had a combined **29.13 MB working set**. No CPU delta was reported at `Get-Process` resolution in that interval. This is a single short sample, not a benchmark or guarantee; it did not measure disk writes and excludes Explorer and other applications.
 ## Updates and security
 
 Remote update access is disabled until an official repository and public signing key are configured. The updater verifies signed local manifests and package SHA-256 and supports transactional activation/recovery, but no production remote release key or repository is configured. See [SECURITY.md](SECURITY.md), [dependency review](docs/DEPENDENCY-AUDIT.md), and the [targeted security review](packaging/SECURITY-REVIEW.md).

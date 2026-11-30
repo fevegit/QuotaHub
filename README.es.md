@@ -34,6 +34,9 @@ El app-server de Codex puede contactar servicios de OpenAI para consultar los da
 
 La vista nativa se validó únicamente en Windows 11 Pro x64, compilación 26300.9818, en la barra horizontal principal, con las identidades exactas de Explorer, `taskbar.dll` y símbolos públicos de Windows que valida el host. Las barras verticales/secundarias y otras compilaciones no están soportadas por esta vista previa. La captura muestra un equipo y distribución, no una garantía universal. Consulta [compatibilidad](docs/COMPATIBILITY.md).
 
+## Rendimiento medido
+
+En una muestra inactiva de 30 segundos, el 30 de noviembre de 2026, mientras BatteryHub también se ejecutaba en Windows 11 Pro x64 compilación 26300, la aplicación y el host nativo de QuotaHub sumaron **29,13 MB de working set**. `Get-Process` no registró un delta de CPU en ese intervalo. Es una única muestra breve, no un benchmark ni una garantía; no se midieron escrituras en disco y se excluyen Explorer y otras aplicaciones.
 ## Actualizaciones
 
 Las actualizaciones remotas están desactivadas hasta configurar un repositorio oficial y una clave pública de firma. El actualizador valida manifiestos firmados, SHA-256, activación transaccional y recuperación; todavía no hay repositorio ni clave de publicación configurados. No incluyas credenciales, historiales de cuotas ni rutas personales en informes públicos.
