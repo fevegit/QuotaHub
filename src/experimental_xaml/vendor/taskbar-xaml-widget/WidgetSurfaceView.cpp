@@ -295,7 +295,7 @@ void WidgetSurfaceView::SyncModules(std::uint64_t const* ids, std::uint32_t coun
             module.rect = m_rects[i];
             module.root = Grid();
             wchar_t name[64]{};
-            swprintf_s(name, L"BatteryHubQuotaHubModule_%016llX", static_cast<unsigned long long>(id));
+            swprintf_s(name, L"QuotaHubModule_%016llX", static_cast<unsigned long long>(id));
             module.root.Name(name);
             module.root.IsHitTestVisible(true);
             module.root.Background(SolidColorBrush(winrt::Windows::UI::Color{1, 0, 0, 0}));
