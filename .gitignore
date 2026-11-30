@@ -3,3 +3,6 @@
 .env
 
 /dist/
+
+# Local-only update verification key placeholder; do not publish.
+/release-signing.pub

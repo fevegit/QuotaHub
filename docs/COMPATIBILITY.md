@@ -1,17 +1,7 @@
 # Compatibility
 
-The tray application is the fallback for unsupported Windows/taskbar layouts.
-The native XAML preview is experimental and is limited to the exact Windows
-build, Explorer architecture, taskbar DLL, PDB GUID/age, and hashes checked by
-the current host. A successful compile or a matching public symbol file does
-not establish compatibility with another Windows build.
+The native XAML preview is experimental and checks the exact Windows build, Explorer architecture, taskbar DLL, PDB GUID/age, and hashes embedded in the host. A matching public symbol file or a successful build alone does not establish compatibility with another Windows build.
 
-The current adapter supports the verified horizontal taskbar layout. Vertical,
-secondary-monitor, centered-slot reservation, and other Windows builds require
-separate live Explorer validation before being listed as supported. Do not
-restart Explorer or patch system files to test compatibility.
+The current candidate was run with BatteryHub on Windows 11 Pro x64 build 26300.9818, on the primary horizontal taskbar. The real capture is `../BatteryHub/res/publication-taskbar-candidates.png` in the paired BatteryHub checkout; the run verified simultaneous visible widgets and the tested tray-adjacent placement. It does not validate secondary or vertical taskbars, other Windows/DPI configurations, every Grouped/Individual combination, physical drag, all dynamic app rearrangements, or Explorer restart recovery. Use the tray fallback if the native host's checks fail.
 
-Grouped/Individual layouts, DPI scaling, animation preference, and drag
-positioning are implemented in the app, but their complete matrix across DPI,
-multi-monitor, and simultaneous BatteryHub sessions still needs manual Windows
-validation. No hardware is required for QuotaHub itself.
+Quota reads use the locally installed Codex app-server over stdio and an RPC allowlist limited to initialization and read-only account/rate-limit methods. QuotaHub does not send inference, reset, or account-change requests. The Codex installation may itself communicate with OpenAI services to obtain the account data; QuotaHub does not claim that quota data is sourced offline.

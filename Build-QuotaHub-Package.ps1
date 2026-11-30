@@ -36,8 +36,11 @@ try {
     $run = Join-Path $payload 'target\xaml-preview\candidate\run'
     New-Item -ItemType Directory -Path $run -Force | Out-Null
     Copy-Item -LiteralPath (Join-Path $bin 'quotahub.exe') -Destination (Join-Path $run 'QuotaHub-Xaml.exe')
-    Copy-Item -LiteralPath (Join-Path $root 'res\quotahub.ico') -Destination $payload
-    foreach ($name in @('LICENSE','README.md','Start-QuotaHub-Ready.ps1','Set-QuotaHub-Startup.ps1','Stop-QuotaHub-Xaml.ps1','Prepare-QuotaHub-Update.ps1')) {
+    $resPayload = Join-Path $payload 'res'
+New-Item -ItemType Directory -Path $resPayload -Force | Out-Null
+Copy-Item -LiteralPath (Join-Path $root 'res\quotahub.ico') -Destination $resPayload
+Copy-Item -LiteralPath (Join-Path $root 'res\publication-taskbar-candidates.png') -Destination $resPayload
+    foreach ($name in @('LICENSE','README.md','README.es.md','RELEASE_NOTES.md','Start-QuotaHub-Ready.ps1','Set-QuotaHub-Startup.ps1','Stop-QuotaHub-Xaml.ps1','Prepare-QuotaHub-Update.ps1')) {
         Copy-Item -LiteralPath (Join-Path $root $name) -Destination $payload
     }
     Copy-Item -LiteralPath (Join-Path $root 'scripts\Resolve-Codex.ps1') -Destination $scripts
@@ -62,7 +65,7 @@ try {
     # Explicit allowlist: never include local history, build logs, PDBs, target or .git.
     $source = Join-Path $out 'source-stage'
     New-Item -ItemType Directory -Path $source | Out-Null
-    foreach ($name in @('.cargo','.github','src','res','scripts','tests','packaging','docs','Cargo.toml','Cargo.lock','build.rs','LICENSE','README.md','THIRD_PARTY_NOTICES.md','CONTRIBUTING.md','SECURITY.md','CODE_OF_CONDUCT.md','CHANGELOG.md','.gitignore','Build-QuotaHub-Package.ps1','Prepare-QuotaHub-Update.ps1','Enable-QuotaHub-NativePreview.ps1','Start-QuotaHub-Ready.ps1','Set-QuotaHub-Startup.ps1','Stop-QuotaHub-Xaml.ps1','Start-QuotaHub-Xaml.ps1','Start-QuotaHub.ps1','Measure-QuotaHub.ps1','Measure-QuotaHub-Refresh.ps1','Compare-QuotaHub-Quota.ps1')) {
+    foreach ($name in @('.cargo','.github','src','res','scripts','tests','packaging','docs','Cargo.toml','Cargo.lock','build.rs','LICENSE','README.md','README.es.md','RELEASE_NOTES.md','THIRD_PARTY_NOTICES.md','CONTRIBUTING.md','SECURITY.md','CODE_OF_CONDUCT.md','CHANGELOG.md','.gitignore','Build-QuotaHub-Package.ps1','Prepare-QuotaHub-Update.ps1','Enable-QuotaHub-NativePreview.ps1','Start-QuotaHub-Ready.ps1','Set-QuotaHub-Startup.ps1','Stop-QuotaHub-Xaml.ps1','Start-QuotaHub-Xaml.ps1','Start-QuotaHub.ps1','Measure-QuotaHub.ps1','Measure-QuotaHub-Refresh.ps1','Compare-QuotaHub-Quota.ps1')) {
         Copy-Item -LiteralPath (Join-Path $root $name) -Destination $source -Recurse
     }
     Add-Type -AssemblyName System.IO.Compression.FileSystem

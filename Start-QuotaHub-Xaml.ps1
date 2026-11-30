@@ -1,11 +1,19 @@
 [CmdletBinding()]
 param(
-    [string]$BatteryHubRoot = 'C:\PROYECTO IA\PERSONAL\BATTERYHUB\BatteryHub-Rust-Next-Position-Fix',
+    [string]$BatteryHubRoot,
     [string]$PdbPath,
     [switch]$BuildOnly,
     [switch]$VerbosePublisherTrace
 )
 $ErrorActionPreference = 'Stop'
+if (-not $BatteryHubRoot) {
+    $siblingBatteryHub = Join-Path $PSScriptRoot '..\BatteryHub'
+    if (Test-Path -LiteralPath $siblingBatteryHub -PathType Container) {
+        $BatteryHubRoot = (Resolve-Path -LiteralPath $siblingBatteryHub).Path
+    } else {
+        throw 'Specify -BatteryHubRoot with the BatteryHub source checkout containing the verified matching local PDB.'
+    }
+}
 # Do not launch the tray/publisher at a higher integrity level than Explorer.
 $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
 if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {

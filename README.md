@@ -1,35 +1,55 @@
-# QuotaHub 0.43.0 — Windows quota monitor
+<p align="center"><img src="res/quotahub.png" width="96" alt="QuotaHub icon"></p>
 
-QuotaHub displays the real 5-hour and weekly Codex usage limits in the Windows taskbar. It is a small, read-only companion for people who use Codex regularly. QuotaHub is independent software and is not an official OpenAI product.
+<h1 align="center">QuotaHub</h1>
 
-> This is a local publication candidate. No public release or official update-signing key is configured. Remote update access is disabled.
+<p align="center"><strong>Your AI limits. At a glance.</strong><br>A free, open-source Codex quota monitor for Windows.</p>
+
+<p align="center"><a href="README.es.md">Español</a> · GPL-3.0-or-later</p>
+
+<p align="center"><img src="res/publication-taskbar-candidates.png" width="520" alt="Real Windows 11 taskbar capture with BatteryHub and QuotaHub running together"></p>
+
+## About this project
+
+I use OpenAI Codex regularly and wanted a simple way to see remaining usage limits without opening another window. Inspired by BatteryHub, I adapted parts of its rendering and native taskbar integration for a lightweight quota monitor. QuotaHub was developed with the assistance of OpenAI Codex.
+
+QuotaHub is an independent community project. It is not an official OpenAI product and is not affiliated with or endorsed by OpenAI. BatteryHub and QuotaHub are separate applications with no required dependency between them.
+
+## Download
+
+The v0.43.0 native-preview installer and portable ZIP are prepared for review. No public release or download URL exists yet. The packages include the native host/adapter and tray fallback; they are not tray-only packages.
+
+The per-user installer does not require administrator rights. The installer and portable executable do not have an official Authenticode signature. Windows may show its normal publisher or SmartScreen notice; do not disable Windows protections.
 
 ## Features
 
-- Read-only quota queries through the local Codex installation; no inference requests are made.
-- Remaining or used quota display, history, charts, reset times and optional notifications.
-- Native Windows taskbar preview with tray fallback when the verified integration is unavailable.
-- Grouped and Individual layouts with saved positions, subject to the supported native taskbar layout.
-- Local preferences and history, separate from BatteryHub.
+- Read-only Codex quota queries via the locally installed Codex app-server; no inference requests are made.
+- Current 5-hour and weekly limits, remaining/used percentages, reset times, history, charts, and optional low-quota notifications.
+- Grouped layout presents both counters together; Individual allows each counter its own saved anchor. Layout and taskbar position are independent preferences.
+- Native central and lateral taskbar anchors on the exact supported configuration, with tray fallback when safety checks fail.
+- Local settings/history, separate from BatteryHub. No telemetry.
 
-## Installation
+## Requirements and compatibility
 
-The portable package can be extracted to a writable user folder and started with `QuotaHub.exe`. The graphical setup, when supplied, installs per-user and requires no administrator rights. Exit QuotaHub before moving or replacing a portable directory. Settings and history are stored under `%LOCALAPPDATA%\QuotaHub` and are preserved by uninstall.
+Requires Windows 11 x64 and a signed-in Codex Desktop or CLI installation. The native preview was validated only on Windows 11 Pro x64 build 26300.9818, on the primary horizontal taskbar, with the exact Explorer, `taskbar.dll`, and Microsoft PDB identities checked by its host. Vertical and secondary taskbars and other Windows builds are unsupported by this preview. See [compatibility details](docs/COMPATIBILITY.md).
 
-The native XAML preview is experimental and targets only the verified Windows 11 build and exact taskbar symbol identities documented in `packaging/NATIVE-README.txt`. The matching Microsoft PDB is not redistributed. If native checks fail, QuotaHub stays in tray mode. Secondary and vertical taskbars and arbitrary Windows builds are unsupported.
+A real candidate capture shows QuotaHub running beside BatteryHub. It documents one machine and taskbar layout, not a universal compatibility guarantee.
 
-Requires Windows 11 x64 and an existing signed-in Codex Desktop or CLI installation. The launcher discovers Codex locally; no separate backend is used.
+## Privacy
 
-## Build and test
+QuotaHub launches the locally installed Codex app-server over standard input/output and requests only initialization, account information, and rate-limit data. Its request allowlist excludes inference, reset, and account-change methods. The Codex installation may contact OpenAI services to retrieve the user's account data; QuotaHub does not claim offline operation. Local preferences and history are kept separately under `%LOCALAPPDATA%\QuotaHub`.
 
-Install Rust 1.85 or newer and the Windows MSVC build tools. From this directory, run `cargo test --locked` and `cargo build --release --locked`. Native preview packaging needs the documented matching local PDB and the native build tools. `Build-QuotaHub-Package.ps1` writes only to a new output directory. See `CONTRIBUTING.md` for review expectations.
+## Updates and security
 
-## Security and updates
+Remote update access is disabled until an official repository and public signing key are configured. The updater verifies signed local manifests and package SHA-256 and supports transactional activation/recovery, but no production remote release key or repository is configured. See [SECURITY.md](SECURITY.md), [dependency review](docs/DEPENDENCY-AUDIT.md), and the [targeted security review](packaging/SECURITY-REVIEW.md).
 
-Remote updates are disabled until the official repository and release public key are configured. The updater rejects packages without an authenticated signature and verified SHA-256 manifest. See `SECURITY.md` to report vulnerabilities and `docs/DEPENDENCY-AUDIT.md` for dependency review and residual risks.
+## Free & Open Source
+
+QuotaHub is free and open source under GPL-3.0-or-later. There are no paid features, subscriptions, advertisements, or required donations. Donations may be offered voluntarily in the future; there is no verified account or donation link yet.
+
+## Community & Contributions
+
+This is a personal project maintained in spare time, with AI-assisted development. Time is limited, so immediate replies or fixes cannot be guaranteed. Bug reports and pull requests are welcome and are reviewed before merging. See [CONTRIBUTING.md](CONTRIBUTING.md). Do not include credentials, quota logs, private account information, or personal paths in public reports.
 
 ## Credits and license
 
-QuotaHub is distributed under GPL-3.0-or-later. It reuses and adapts the BatteryHub native icon renderer and experimental taskbar integration by ferloom and contributors, building on the original BatteryHub work by krisgfx9 and contributors. See `THIRD_PARTY_NOTICES.md` and `LICENSE`. QuotaHub and BatteryHub remain independent applications.
-
-All features are free; donations are optional and never required. A support link will be added only after an official account is verified. Community contributions are welcome and are reviewed for quality, security, performance and compatibility before acceptance.
+QuotaHub reuses and adapts BatteryHub native rendering and taskbar components by ferloom and contributors, building on the original C++ BatteryHub by krisgfx9 and contributors. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and [LICENSE](LICENSE). OpenAI Codex assisted development; suggestions were reviewed and adapted.
