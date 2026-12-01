@@ -129,7 +129,13 @@ fn file_matches(path: &std::path::Path, expected: &str) -> bool {
             Err(_) => return false,
         }
     }
-    total == meta.len() && format!("{:x}", hasher.finalize()).eq_ignore_ascii_case(expected)
+    total == meta.len()
+        && hasher
+            .finalize()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+            .eq_ignore_ascii_case(expected)
 }
 #[cfg(any(windows, test))]
 fn native_requested(tray_only: bool, host_files: bool, pdb_ok: impl FnOnce() -> bool, dll_ok: impl FnOnce() -> bool) -> bool {
