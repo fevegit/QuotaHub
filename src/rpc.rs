@@ -204,7 +204,13 @@ fn fetch_impl(exe: &Path, diagnostic: bool) -> Result<(Snapshot, Value), String>
         let fields = [email.trim().to_ascii_lowercase(), a.get("accountId").and_then(Value::as_str).unwrap_or("").to_owned(), a.get("workspaceId").and_then(Value::as_str).unwrap_or("").to_owned(), snapshot.plan.clone().unwrap_or_default()];
         let mut digest = Sha256::new();
         for field in fields { digest.update((field.len() as u64).to_le_bytes()); digest.update(field.as_bytes()); }
-        snapshot.scope = Some(format!("{:x}", digest.finalize()));
+        snapshot.scope = Some(
+            digest
+                .finalize()
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect(),
+        );
     }
     let details=if diagnostic{quota_diagnostics(&limits)}else{Value::Null};
     Ok((snapshot,details))

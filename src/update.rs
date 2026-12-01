@@ -330,7 +330,11 @@ fn verify_local_manifest_with_key(
         hasher.update(&buffer[..n]);
     }
     use sha2::Digest;
-    let actual = format!("{:x}", hasher.finalize());
+    let actual = hasher
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
     if actual != expected { return Err("package SHA-256 does not match signed manifest".into()); }
     Ok(VerifiedLocalPackage { path: package_path, version, channel, sha256: expected, _lock: package })
 }
