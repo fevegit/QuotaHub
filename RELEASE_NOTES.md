@@ -1,4 +1,4 @@
-# QuotaHub v0.43.0 — native preview
+# QuotaHub v0.43.1 — native preview
 
 This review candidate includes the native Windows taskbar host/adapter and tray fallback, local Codex account/rate-limit reads, and the authenticated local update/rollback path. Quota requests are read-only and do not initiate inference requests.
 

@@ -1,4 +1,4 @@
-# QuotaHub v0.43.0 — Public Preview
+# QuotaHub v0.43.1 — Public Preview
 
 This preview contains the native taskbar host and adapter with tray fallback, a per-user graphical installer, and a portable ZIP. QuotaHub is an independent, unofficial project and is not affiliated with or endorsed by OpenAI.
 
