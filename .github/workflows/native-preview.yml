@@ -34,6 +34,12 @@ jobs:
           if ($hash -ne 'A52F99F7BE8CC1EE360025D1C06C1480A489B1D309BEF230C05EB21A106CCF34') { throw 'Unsupported taskbar.dll.' }
           if (-not (Test-Path -LiteralPath $env:ISCC_PATH -PathType Leaf)) { throw 'Runner must define ISCC_PATH for Inno Setup.' }
           if ([IO.Path]::GetFileName($env:ISCC_PATH) -ine 'ISCC.exe') { throw 'ISCC_PATH must point to ISCC.exe.' }
+          $compilerPath = (Resolve-Path -LiteralPath $env:ISCC_PATH).Path
+          $roots = @('HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall','HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall','HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall')
+          $installations = foreach ($root in $roots) { if (Test-Path $root) { Get-ChildItem $root -ErrorAction SilentlyContinue | ForEach-Object { Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue } } }
+          $compiler = $installations | Where-Object { $_.DisplayName -like '*Inno Setup*' -and $_.DisplayVersion -and $_.InstallLocation -and [IO.Path]::GetFullPath((Join-Path $_.InstallLocation 'ISCC.exe')) -ieq $compilerPath } | Select-Object -First 1
+          if (-not $compiler) { throw 'Could not identify the registered Inno Setup version for ISCC_PATH.' }
+          Write-Host "Inno Setup compiler version: $($compiler.DisplayVersion) ($compilerPath)"
       - name: Download and verify matching public Microsoft symbols
         shell: pwsh
         run: |

@@ -16,7 +16,7 @@ QuotaHub is an independent community project. It is not an official OpenAI produ
 
 ## Download
 
-The v0.43.0 Native Public Preview installer and portable ZIP are available on the [GitHub release page](https://github.com/fevegit/QuotaHub/releases/tag/v0.43.0). Both packages include the native host/adapter and tray fallback; they are not tray-only packages.
+The v0.43.1 Native Public Preview installer and portable ZIP are available on the [GitHub release page](https://github.com/fevegit/QuotaHub/releases/tag/v0.43.1). Both packages include the native host/adapter and tray fallback; they are not tray-only packages.
 
 The per-user installer does not require administrator rights. The installer and portable executable do not have an official Authenticode signature. Windows may show its normal publisher or SmartScreen notice; do not disable Windows protections.
 

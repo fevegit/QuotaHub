@@ -1,4 +1,4 @@
-QuotaHub 0.43.0 - Experimental native portable package (Windows x64)
+QuotaHub 0.43.1 - Experimental native portable package (Windows x64)
 
 This is NOT a general Windows compatibility release. It includes the native
 adapter and supervisor but not the Windows symbol file. Without the exact local

@@ -16,7 +16,7 @@ QuotaHub es un proyecto comunitario independiente. No es un producto oficial de 
 
 ## Descarga e instalación
 
-El instalador nativo y el ZIP portable de QuotaHub 0.43.0 están disponibles en la [release Native Public Preview](https://github.com/fevegit/QuotaHub/releases/tag/v0.43.0). Ambos paquetes incluyen el host/adaptador nativo y el fallback a la bandeja; no son paquetes tray-only.
+El instalador nativo y el ZIP portable de QuotaHub 0.43.1 están disponibles en la [release Native Public Preview](https://github.com/fevegit/QuotaHub/releases/tag/v0.43.1). Ambos paquetes incluyen el host/adaptador nativo y el fallback a la bandeja; no son paquetes tray-only.
 
 El instalador es por usuario y no requiere administrador. El instalador y el ejecutable portable no tienen firma Authenticode oficial. Windows puede mostrar su aviso habitual de editor o SmartScreen; no desactives las protecciones de Windows.
 
