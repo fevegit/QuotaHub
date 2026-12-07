@@ -3,8 +3,8 @@ use serde::{Deserialize,Serialize};
 use std::{fs,io,path::{Path,PathBuf}};
 #[derive(Clone,Copy,Debug,PartialEq,Serialize,Deserialize)]
 #[serde(default)]
-pub struct Settings { pub language:crate::i18n::Language, pub dashboard_display:u32, pub counters:[CounterPrefs;2], pub defaults_revision:u32, pub interval_secs:u64, pub adaptive_refresh:bool, pub animations:bool, pub keep_history:bool, pub hover:bool, pub show_used:bool, pub alerts:bool, pub threshold:i32, pub reset_alerts:bool, pub layout:crate::layout::Layout }
-impl Default for Settings { fn default()->Self{Self{language:Default::default(),dashboard_display:0,counters:[CounterPrefs::default();2],defaults_revision:1,interval_secs:60,adaptive_refresh:false,animations:true,keep_history:true,hover:true,show_used:false,alerts:false,threshold:10,reset_alerts:false,layout:Default::default()}} }
+pub struct Settings { pub language:crate::i18n::Language, pub dashboard_display:u32, pub counters:[CounterPrefs;2], pub defaults_revision:u32, pub interval_secs:u64, pub adaptive_refresh:bool, pub animations:bool, pub keep_history:bool, pub hover:bool, pub show_used:bool, pub alerts:bool, pub threshold:i32, pub reset_alerts:bool, pub layout:crate::layout::Layout, pub provider:crate::provider::Provider }
+impl Default for Settings { fn default()->Self{Self{language:Default::default(),dashboard_display:0,counters:[CounterPrefs::default();2],defaults_revision:1,interval_secs:60,adaptive_refresh:false,animations:true,keep_history:true,hover:true,show_used:false,alerts:false,threshold:10,reset_alerts:false,layout:Default::default(),provider:Default::default()}} }
 #[derive(Clone,Copy,Debug,Default,PartialEq,Eq,Serialize,Deserialize)]
 #[serde(default)]
 pub struct CounterPrefs {pub icons:Option<bool>,pub used:Option<bool>,pub hover:Option<bool>,pub alerts:Option<bool>,pub threshold:Option<i32>,pub renewal:Option<bool>}
@@ -47,5 +47,7 @@ pub fn write_json<T:Serialize>(p:&Path,v:&T)->io::Result<()> {let parent=p.paren
 #[cfg(test)] mod animation_tests {use super::*; #[test] fn animation_preference_defaults_and_roundtrips(){let mut s:Settings=serde_json::from_str("{}").unwrap();assert!(s.animations);s.animations=false;assert!(!serde_json::from_str::<Settings>(&serde_json::to_string(&s).unwrap()).unwrap().animations);}}
 
 #[cfg(test)]mod language_tests{use super::*;#[test]fn old_settings_and_roundtrip(){let mut s:Settings=serde_json::from_str("{}").unwrap();assert_eq!(s.language,crate::i18n::Language::English);s.language=crate::i18n::Language::Spanish;assert_eq!(serde_json::from_str::<Settings>(&serde_json::to_string(&s).unwrap()).unwrap(),s);}}
+
+#[cfg(test)]mod provider_tests{use super::*;use crate::provider::Provider;#[test]fn provider_defaults_to_codex_and_persists(){let mut s:Settings=serde_json::from_str("{}").unwrap();assert_eq!(s.provider,Provider::Codex);s.provider=Provider::Claude;assert_eq!(serde_json::from_str::<Settings>(&serde_json::to_string(&s).unwrap()).unwrap().provider,Provider::Claude);assert_eq!(serde_json::from_str::<Settings>(r#"{"provider":"unknown"}"#).unwrap().provider,Provider::Codex);}}
 
 #[cfg(test)]mod display_tests{use super::*;#[test]fn automatic_default_and_display_roundtrip(){let mut s:Settings=serde_json::from_str("{}").unwrap();assert_eq!(s.dashboard_display,0);s.dashboard_display=3;assert_eq!(serde_json::from_str::<Settings>(&serde_json::to_string(&s).unwrap()).unwrap(),s);}}

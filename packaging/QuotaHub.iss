@@ -2,7 +2,7 @@
 [Setup]
 AppId=QuotaHub.Community.Preview
 AppName=QuotaHub Native Preview
-AppVersion=0.43.1
+AppVersion=0.44.0
 DefaultDirName={localappdata}\Programs\QuotaHub Native Preview
 DefaultGroupName=QuotaHub Native Preview
 DisableProgramGroupPage=yes
@@ -14,7 +14,7 @@ AppMutex=Local\QuotaHub.Tray.Preview,Local\QuotaHub.Experimental.TaskbarXaml.Ser
 CloseApplications=no
 RestartApplications=no
 OutputDir=.
-OutputBaseFilename=QuotaHub-0.43.1-windows-x64-native-preview-setup
+OutputBaseFilename=QuotaHub-0.44.0-windows-x64-native-preview-setup
 SetupIconFile=QuotaHub\res\quotahub.ico
 UninstallDisplayIcon={app}\QuotaHub.exe
 LicenseFile=QuotaHub\LICENSE

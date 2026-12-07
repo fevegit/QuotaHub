@@ -3,7 +3,7 @@
 param([string]$OutputDirectory, [string]$InnoCompiler, [switch]$NativePreview, [string]$PdbPath)
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
-$version = '0.43.1'
+$version = '0.44.0'
 $sourceCommit = (git -C $root rev-parse HEAD).Trim()
 if ($LASTEXITCODE -ne 0) { throw 'Could not identify source commit.' }
 $target = 'x86_64-pc-windows-msvc'

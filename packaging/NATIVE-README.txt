@@ -1,9 +1,11 @@
-QuotaHub 0.43.1 - Experimental native portable package (Windows x64)
+QuotaHub 0.44.0 - Experimental native portable package (Windows x64)
 
 This is NOT a general Windows compatibility release. It includes the native
 adapter and supervisor but not the Windows symbol file. Without the exact local
 Taskbar.pdb, it starts in the notification area. No Rust or Visual Studio is
-needed at runtime; Codex must already be signed in.
+needed at runtime. Codex must be signed in for Codex. Claude is optional: it
+needs the official Claude Code executable and a Claude.ai Pro or Max sign-in
+(see README.md, "Claude setup").
 
 Supported candidate: Windows build 26300.9818 and the exact taskbar.dll/PDB
 identities checked by the launcher and native host. No unsupported build is

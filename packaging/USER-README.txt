@@ -1,8 +1,9 @@
-QuotaHub 0.43.1 - Windows x64 packaging preview
+QuotaHub 0.44.0 - Windows x64 packaging preview
 
 Extract the entire portable ZIP to a writable folder and double-click QuotaHub.exe,
 or run the optional setup program. No Rust, compiler or manual PowerShell needed.
-Requires Windows 11 x64 and an existing signed-in Codex Desktop or CLI.
+Requires Windows 11 x64 and an existing signed-in Codex Desktop or CLI for Codex.
+Claude is optional: see README.md, "Claude setup".
 The launcher uses Windows' built-in PowerShell to discover the registered Codex
 package. Restricted systems may need the native PATH/local discovery fallback.
 

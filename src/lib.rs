@@ -4,6 +4,8 @@ pub mod rpc;
 pub mod history;
 
 pub mod settings;
+pub mod provider;
+pub mod claude;
 pub mod alerts;
 
 pub mod layout;
