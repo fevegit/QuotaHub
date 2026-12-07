@@ -29,15 +29,15 @@ cl /nologo /EHsc /std:c++20 /Fohost\ "$root\src\experimental_xaml\vendor\taskbar
 if errorlevel 1 exit /b %errorlevel%
 cl /nologo /EHsc /std:c++20 /I"$root\src\experimental_xaml\vendor\publisher" "$root\src\experimental_xaml\vendor\diagnostics\IndividualLayoutProtocolTest.cpp" /Fe:IndividualLayoutProtocolTest.exe
 if errorlevel 1 exit /b %errorlevel%
-IndividualLayoutProtocolTest.exe
+.\IndividualLayoutProtocolTest.exe
 if errorlevel 1 exit /b %errorlevel%
 cl /nologo /EHsc /std:c++20 "$root\src\experimental_xaml\vendor\diagnostics\CentralTaskbarGeometryTest.cpp" /Fe:CentralTaskbarGeometryTest.exe
 if errorlevel 1 exit /b %errorlevel%
-CentralTaskbarGeometryTest.exe
+.\CentralTaskbarGeometryTest.exe
 if errorlevel 1 exit /b %errorlevel%
 cl /nologo /EHsc /std:c++20 "$root\src\experimental_xaml\vendor\taskbar-xaml-host-test\HookMessageDeliveryTest.cpp" /Fe:HookMessageDeliveryTest.exe /link user32.lib
 if errorlevel 1 exit /b %errorlevel%
-HookMessageDeliveryTest.exe
+.\HookMessageDeliveryTest.exe
 if errorlevel 1 exit /b %errorlevel%
 copy /y "$pdb" "$out\Taskbar.pdb" >nul
 if errorlevel 1 exit /b %errorlevel%
