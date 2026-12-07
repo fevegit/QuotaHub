@@ -1,0 +1,409 @@
+//! SPDX-License-Identifier: GPL-3.0-or-later
+//! Read-only Claude usage source.
+//!
+//! Usage comes from the official, unmodified Claude Code binary running its own
+//! `/usage` local command in non-interactive mode (`claude -p "/usage"`). That command
+//! performs no model request, so it consumes no generation tokens and costs nothing.
+//! QuotaHub never reads, copies or stores credentials, and never calls Anthropic
+//! endpoints itself. Account state comes from `claude auth status --json`, of which
+//! only the plan and a hashed scope are kept.
+use crate::model::{Snapshot, Window};
+use chrono::{DateTime, Datelike, Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::{
+    io::Read,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    sync::{mpsc, Mutex},
+    time::{Duration, Instant},
+};
+
+/// Fixed refresh interval for Claude. Codex keeps the user's refresh setting.
+pub const REFRESH_SECS: u64 = 300;
+/// Upper bound for retry delays after temporary errors or rate limits.
+pub const MAX_BACKOFF_SECS: u64 = 1800;
+
+const AUTH_TTL: Duration = Duration::from_secs(300);
+const AUTH_TIMEOUT: Duration = Duration::from_secs(15);
+const USAGE_TIMEOUT: Duration = Duration::from_secs(45);
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+const FIVE_HOUR_MINUTES: i64 = 300;
+const WEEK_MINUTES: i64 = 10080;
+/// Hooks, Remote Control and MCP servers stay out of the probe. The user's saved settings are untouched.
+const USAGE_SETTINGS: &str = r#"{"disableAllHooks":true,"remoteControlAtStartup":false}"#;
+
+/// Serializes every Claude process started by QuotaHub, so provider switches never overlap probes.
+static PROBE_LOCK: Mutex<()> = Mutex::new(());
+
+/// Dedicated working folder for the probe, so no project history is created for it.
+pub fn probe_dir() -> Option<PathBuf> {
+    crate::settings::root().map(|root| root.join("probe"))
+}
+
+/// Explicit override first, then the native installer location and PATH. Never runs .cmd or .bat wrappers.
+pub fn find_exe() -> Option<PathBuf> {
+    if let Some(p) = std::env::var_os("QUOTAHUB_CLAUDE_EXE") {
+        let p = PathBuf::from(p);
+        return (p.is_absolute() && p.is_file() && is_exe(&p)).then_some(p);
+    }
+    let mut candidates = Vec::new();
+    if let Some(home) = std::env::var_os("USERPROFILE") {
+        candidates.push(PathBuf::from(home).join(".local").join("bin").join("claude.exe"));
+    }
+    if let Some(path) = std::env::var_os("PATH") {
+        candidates.extend(std::env::split_paths(&path).filter(|p| p.is_absolute()).map(|p| p.join("claude.exe")));
+    }
+    candidates.into_iter().find(|p| p.is_file() && is_exe(p))
+}
+
+fn is_exe(p: &Path) -> bool {
+    p.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe"))
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Auth {
+    pub plan: Option<String>,
+    /// Local pseudonymous scope (SHA-256). The email is hashed, never stored.
+    pub scope: String,
+}
+
+/// Parses `claude auth status --json`. Only the subscription type and a hashed identity are kept.
+pub fn parse_auth(v: &Value) -> Result<Auth, String> {
+    if v.get("loggedIn").and_then(Value::as_bool) != Some(true) {
+        return Err("Not signed in to Claude. Run claude login in a terminal.".into());
+    }
+    if v.get("authMethod").and_then(Value::as_str) != Some("claude.ai") {
+        return Err("Claude subscription account required (API-key accounts are not used)".into());
+    }
+    let plan = v.get("subscriptionType").and_then(Value::as_str).map(str::to_owned);
+    let email = v.get("email").and_then(Value::as_str).unwrap_or("").trim().to_ascii_lowercase();
+    let org = v.get("orgId").and_then(Value::as_str).unwrap_or("").to_owned();
+    let fields = [email, org, plan.clone().unwrap_or_default()];
+    let mut digest = Sha256::new();
+    digest.update(b"claude-provider\0");
+    for field in fields {
+        digest.update((field.len() as u64).to_le_bytes());
+        digest.update(field.as_bytes());
+    }
+    let scope: String = digest.finalize().iter().map(|byte| format!("{byte:02x}")).collect();
+    Ok(Auth { plan, scope })
+}
+
+fn no_window(cmd: &mut Command) -> &mut Command {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
+fn run_auth(exe: &Path) -> Result<Value, String> {
+    let (tx, rx) = mpsc::channel();
+    let exe = exe.to_path_buf();
+    std::thread::spawn(move || {
+        let mut cmd = Command::new(exe);
+        no_window(cmd.args(["auth", "status", "--json"]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()));
+        let _ = tx.send(cmd.output());
+    });
+    let output = rx
+        .recv_timeout(AUTH_TIMEOUT)
+        .map_err(|_| "Claude Code auth status timed out".to_string())?
+        .map_err(|_| "Could not start Claude Code".to_string())?;
+    serde_json::from_slice(&output.stdout).map_err(|_| "Claude Code auth status unavailable".to_string())
+}
+
+static AUTH: Mutex<Option<(Instant, Result<Auth, String>)>> = Mutex::new(None);
+
+fn auth(exe: &Path) -> Result<Auth, String> {
+    let mut slot = AUTH.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, result)) = slot.as_ref() {
+        if at.elapsed() < AUTH_TTL {
+            return result.clone();
+        }
+    }
+    let result = run_auth(exe).and_then(|v| parse_auth(&v));
+    *slot = Some((Instant::now(), result.clone()));
+    result
+}
+
+/// Runs `claude -p "/usage"` and returns its JSON output. Killed on timeout.
+fn run_usage(exe: &Path) -> Result<Vec<u8>, String> {
+    let dir = probe_dir().ok_or("LocalAppData unavailable")?;
+    std::fs::create_dir_all(&dir).map_err(|_| "Could not prepare the Claude probe folder".to_string())?;
+    let mut cmd = Command::new(exe);
+    no_window(cmd.args([
+        "-p",
+        "/usage",
+        "--output-format",
+        "json",
+        "--no-session-persistence",
+        "--strict-mcp-config",
+        "--settings",
+        USAGE_SETTINGS,
+    ])
+    .current_dir(&dir)
+    .stdin(Stdio::null())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::null()));
+    let mut child = cmd.spawn().map_err(|_| "Could not start Claude Code".to_string())?;
+    let mut stdout = child.stdout.take().ok_or("Could not read Claude Code output")?;
+    let reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = stdout.read_to_end(&mut buf);
+        buf
+    });
+    let deadline = Instant::now() + USAGE_TIMEOUT;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("Claude usage check timed out".into());
+            }
+        }
+    }
+    reader.join().map_err(|_| "Could not read Claude Code output".to_string())
+}
+
+#[derive(Debug, PartialEq)]
+pub struct Usage {
+    pub session: Option<Window>,
+    pub weekly: Option<Window>,
+}
+
+/// Parses the JSON envelope printed by `claude -p "/usage" --output-format json`.
+pub fn parse_usage_json(bytes: &[u8], now_unix: i64) -> Result<Usage, String> {
+    let v: Value = serde_json::from_slice(bytes).map_err(|_| "Could not parse Claude usage output".to_string())?;
+    let text = v.get("result").and_then(Value::as_str).unwrap_or("");
+    let lower = text.to_ascii_lowercase();
+    if lower.contains("rate limit") || lower.contains("rate_limit") || lower.contains("429") {
+        return Err("Claude usage is rate limited. Retrying later.".into());
+    }
+    if v.get("is_error").and_then(Value::as_bool) == Some(true) || text.is_empty() {
+        return Err(if lower.contains("login") || lower.contains("sign in") || lower.contains("authenticat") {
+            "Not signed in to Claude. Run claude login in a terminal.".into()
+        } else {
+            "Could not read Claude usage. Check that Claude Code is signed in.".into()
+        });
+    }
+    let session = usage_line(text, "Current session", now_unix, FIVE_HOUR_MINUTES);
+    let weekly = usage_line(text, "Current week (all models)", now_unix, WEEK_MINUTES);
+    if session.is_none() && weekly.is_none() {
+        return Err("Could not parse Claude usage output".into());
+    }
+    Ok(Usage { session, weekly })
+}
+
+/// One row such as `Current session: 8% used · resets Dec 7, 4:59am (Europe/Madrid)`.
+fn usage_line(text: &str, label: &str, now_unix: i64, minutes: i64) -> Option<Window> {
+    let line = text.lines().map(str::trim_start).find(|l| l.starts_with(label))?;
+    let rest = line[label.len()..].trim_start().strip_prefix(':')?.trim_start();
+    let (value, after) = rest.split_once('%')?;
+    let pct: f64 = value.trim().parse().ok()?;
+    if !(0.0..=100.0).contains(&pct) {
+        return None;
+    }
+    let after = after.trim_start();
+    let used = if after.starts_with("used") {
+        pct
+    } else if after.starts_with("left") || after.starts_with("remaining") {
+        100.0 - pct
+    } else {
+        return None;
+    };
+    let used = used.round() as i32;
+    let reset = after.split_once("resets ").and_then(|(_, r)| parse_reset(r, now_unix));
+    Some(Window { used_percent: used, remaining_percent: 100 - used, duration_minutes: minutes, reset_at_unix: reset })
+}
+
+fn month_number(name: &str) -> Option<u32> {
+    const MONTHS: [&str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+    let key = name.get(..3)?.to_ascii_lowercase();
+    MONTHS.iter().position(|m| *m == key).map(|i| i as u32 + 1)
+}
+
+/// Reads `Dec 7, 4:59am`, `Dec 7, 5am` or `Dec 7, 12pm` into a month, day and time.
+fn parse_clock(text: &str) -> Option<(u32, u32, NaiveTime)> {
+    let text = text.trim().trim_end_matches(',');
+    let mut parts = text.split_whitespace();
+    let month = month_number(parts.next()?)?;
+    let day: u32 = parts.next()?.trim_end_matches(',').parse().ok()?;
+    let clock = parts.next()?.to_ascii_lowercase();
+    if parts.next().is_some() {
+        return None;
+    }
+    let (hm, is_pm) = if let Some(h) = clock.strip_suffix("pm") {
+        (h, true)
+    } else {
+        (clock.strip_suffix("am")?, false)
+    };
+    let (hour, minute) = match hm.split_once(':') {
+        Some((h, m)) => (h.parse::<u32>().ok()?, m.parse::<u32>().ok()?),
+        None => (hm.parse::<u32>().ok()?, 0),
+    };
+    if !(1..=12).contains(&hour) || minute > 59 {
+        return None;
+    }
+    let hour24 = match (hour, is_pm) {
+        (12, false) => 0,
+        (12, true) => 12,
+        (h, true) => h + 12,
+        (h, false) => h,
+    };
+    Some((month, day, NaiveTime::from_hms_opt(hour24, minute, 0)?))
+}
+
+/// Parses the reset text printed by `/usage`, e.g. `Dec 7, 4:59am (Europe/Madrid)`.
+/// The printed IANA zone is applied exactly (DST included). Without a zone, the machine's
+/// local zone is used. An unknown zone name leaves the reset unknown instead of guessing.
+/// The year is not printed, so the occurrence nearest to `now_unix` within eight days is used.
+pub fn parse_reset(text: &str, now_unix: i64) -> Option<i64> {
+    let (clock, zone) = match text.split_once('(') {
+        Some((head, zone)) => (head, Some(zone.trim().trim_end_matches(')').trim())),
+        None => (text, None),
+    };
+    let (month, day, time) = parse_clock(clock)?;
+    match zone {
+        Some(name) => {
+            let tz: chrono_tz::Tz = name.parse().ok()?;
+            nearest_occurrence(&tz, month, day, time, now_unix)
+        }
+        None => nearest_occurrence(&Local, month, day, time, now_unix),
+    }
+}
+
+fn nearest_occurrence<Tz: TimeZone>(tz: &Tz, month: u32, day: u32, time: NaiveTime, now_unix: i64) -> Option<i64> {
+    let now_year = tz.timestamp_opt(now_unix, 0).single()?.year();
+    let candidates = [now_year - 1, now_year, now_year + 1].into_iter().filter_map(|year| {
+        let naive: NaiveDateTime = NaiveDate::from_ymd_opt(year, month, day)?.and_time(time);
+        tz.from_local_datetime(&naive).earliest().map(|t| t.timestamp())
+    });
+    candidates
+        .min_by_key(|t| (t - now_unix).abs())
+        .filter(|t| (t - now_unix).abs() <= 8 * 24 * 3600)
+}
+
+/// A window whose reset time has passed stays unknown until Claude Code reports again.
+pub fn current_window(window: Option<&Window>, now: i64) -> Option<&Window> {
+    window.filter(|w| w.reset_at_unix.is_none_or(|reset| reset > now))
+}
+
+/// Read-only refresh: account check plus one local `/usage` command. Never sends a model request.
+pub fn fetch(exe: Option<&Path>) -> Result<Snapshot, String> {
+    let exe = exe.ok_or("Claude Code not found. Set QUOTAHUB_CLAUDE_EXE to its full path.")?;
+    let _probe = PROBE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let auth = auth(exe)?;
+    let now: DateTime<Local> = Local::now();
+    let bytes = run_usage(exe)?;
+    let usage = parse_usage_json(&bytes, now.timestamp())?;
+    Ok(Snapshot {
+        scope: Some(auth.scope),
+        fetched_at_unix: now.timestamp(),
+        plan: auth.plan,
+        five_hour: usage.session,
+        weekly: usage.weekly,
+        available_reset_credits: None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono_tz::Europe::Madrid;
+    use serde_json::json;
+
+    /// Real `/usage` output captured from the official binary (account data, no identifiers kept).
+    const REAL_RESULT: &str = "You are currently using your subscription to power your Claude Code usage\n\n\
+Current session: 8% used · resets Dec 7, 4:59am (Europe/Madrid)\n\
+Current week (all models): 1% used · resets Dec 11, 2:59am (Europe/Madrid)\n\n\
+What's contributing to your usage?";
+
+    fn madrid(y: i32, mo: u32, d: u32, h: u32, mi: u32) -> i64 {
+        Madrid.with_ymd_and_hms(y, mo, d, h, mi, 0).unwrap().timestamp()
+    }
+
+    #[test]
+    fn parses_real_usage_output_into_windows() {
+        let bytes = json!({"is_error": false, "result": REAL_RESULT}).to_string();
+        let now = madrid(2026, 12, 6, 20, 0);
+        let u = parse_usage_json(bytes.as_bytes(), now).unwrap();
+        let s = u.session.unwrap();
+        assert_eq!((s.used_percent, s.remaining_percent, s.duration_minutes), (8, 92, 300));
+        assert_eq!(s.reset_at_unix, Some(madrid(2026, 12, 7, 4, 59)));
+        let w = u.weekly.unwrap();
+        assert_eq!((w.used_percent, w.remaining_percent, w.duration_minutes), (1, 99, 10080));
+        assert_eq!(w.reset_at_unix, Some(madrid(2026, 12, 11, 2, 59)));
+    }
+
+    #[test]
+    fn printed_zone_is_applied_with_daylight_saving() {
+        // Madrid is CET in December and CEST in July: the same wall time maps to different UTC instants.
+        let winter = parse_reset("Dec 7, 4:59am (Europe/Madrid)", madrid(2026, 12, 6, 20, 0)).unwrap();
+        assert_eq!(winter, madrid(2026, 12, 7, 4, 59));
+        let summer_now = madrid(2026, 7, 1, 10, 0);
+        let summer = parse_reset("Jul 2, 5am (Europe/Madrid)", summer_now).unwrap();
+        assert_eq!(summer, madrid(2026, 7, 2, 5, 0));
+        assert_eq!(summer - madrid(2026, 7, 2, 3, 0), 2 * 3600);
+    }
+
+    #[test]
+    fn unknown_zone_stays_unknown_and_pm_times_are_read() {
+        let now = madrid(2026, 12, 6, 20, 0);
+        assert_eq!(parse_reset("Dec 7, 4:59am (Mars/Base)", now), None);
+        assert_eq!(parse_reset("Dec 7, 12am (Europe/Madrid)", now), Some(madrid(2026, 12, 7, 0, 0)));
+        assert_eq!(parse_reset("Dec 7, 12pm (Europe/Madrid)", now), Some(madrid(2026, 12, 7, 12, 0)));
+        assert_eq!(parse_reset("Someday soon", now), None);
+        // A January reset read in late December resolves to the next year; the same text on Dec 6 is too far away.
+        assert_eq!(parse_reset("Jan 2, 12:05pm (Europe/Madrid)", madrid(2026, 12, 31, 20, 0)), Some(madrid(2027, 1, 2, 12, 5)));
+        assert_eq!(parse_reset("Jan 2, 12:05pm (Europe/Madrid)", now), None);
+    }
+
+    #[test]
+    fn left_wording_is_read_as_remaining() {
+        let now = madrid(2026, 12, 6, 20, 0);
+        let line = "Current session: 40% left · resets Dec 7, 4:59am";
+        assert_eq!(usage_line(line, "Current session", now, 300).unwrap().used_percent, 60);
+    }
+
+    #[test]
+    fn errors_rate_limits_and_garbage_never_become_zero_percent() {
+        let now = madrid(2026, 12, 6, 20, 0);
+        let login = json!({"is_error": true, "result": "Please run /login"}).to_string();
+        assert!(parse_usage_json(login.as_bytes(), now).unwrap_err().starts_with("Not signed in"));
+        let limited = json!({"is_error": true, "result": "API Error: 429 rate_limit_error"}).to_string();
+        assert_eq!(parse_usage_json(limited.as_bytes(), now).unwrap_err(), "Claude usage is rate limited. Retrying later.");
+        assert!(parse_usage_json(b"not json", now).is_err());
+        let no_rows = json!({"is_error": false, "result": "Loading usage data..."}).to_string();
+        assert!(parse_usage_json(no_rows.as_bytes(), now).is_err());
+    }
+
+    #[test]
+    fn expired_windows_are_unknown_not_zero() {
+        let w = Window { used_percent: 90, remaining_percent: 10, duration_minutes: 300, reset_at_unix: Some(1000) };
+        assert!(current_window(Some(&w), 1100).is_none());
+        assert!(current_window(Some(&w), 900).is_some());
+    }
+
+    #[test]
+    fn auth_keeps_plan_and_only_a_hashed_identity() {
+        let v = json!({"loggedIn": true, "authMethod": "claude.ai", "subscriptionType": "pro",
+            "email": "Person@Example.com", "orgId": "org-1"});
+        let a = parse_auth(&v).unwrap();
+        assert_eq!(a.plan.as_deref(), Some("pro"));
+        assert_eq!(a.scope.len(), 64);
+        assert!(!a.scope.contains("example"));
+        let same = parse_auth(&json!({"loggedIn": true, "authMethod": "claude.ai", "subscriptionType": "pro",
+            "email": "person@example.com", "orgId": "org-1"})).unwrap();
+        assert_eq!(a, same);
+    }
+
+    #[test]
+    fn auth_failures_are_explicit() {
+        assert!(parse_auth(&json!({"loggedIn": false})).unwrap_err().starts_with("Not signed in"));
+        assert!(parse_auth(&json!({"loggedIn": true, "authMethod": "api-key"})).is_err());
+    }
+}

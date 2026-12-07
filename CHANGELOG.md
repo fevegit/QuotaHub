@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.44.0 — Native Public Preview with Claude
+
+- Added an optional Claude Pro quota source: 5-hour and weekly limits and reset times, read through the official Claude Code `/usage` command in non-interactive mode. No model requests and no generation tokens.
+- Added **View Codex** and **View Claude** to the context menu; the selection is saved and each provider keeps its own cached data.
+- Claude refreshes every 5 minutes. Switching providers or choosing Refresh reads immediately. Errors and rate limits back off up to 30 minutes.
+- Claude reset times use the time zone printed by Claude Code, including daylight-saving changes.
+- Last valid Claude values stay visible and are marked stale when outdated.
+- Manage usage opens the usage page of the selected provider.
+- Per-model limits are not included yet. Codex behavior and layout are unchanged.
+- Added the `chrono-tz` dependency for time-zone conversion.
+
 ## 0.43.1 — Native Public Preview
 
 - Updated SHA-256 digest formatting for the resolved sha2 0.11 dependency.
