@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- Claude: accept Claude Code accounts that report `authMethod` `oauth_token` (for example from `claude setup-token`) when they also report a subscription plan. API keys, tokens without a plan, and any `apiProvider` other than `firstParty` (Bedrock, Vertex, Foundry, gateways) are still rejected.
+- Claude: accept Claude Code accounts that report `authMethod` `oauth_token` (for example from `claude setup-token`). With a subscription plan they are treated like a Claude.ai sign-in. Without a plan (`subscriptionType` null) they are accepted provisionally, only with `apiProvider` `firstParty`, and count as connected only once `/usage` returns real quota rows; their local history is kept apart. API keys and any other `apiProvider` (Bedrock, Vertex, Foundry, gateways) are still rejected.
+- Claude: fixed a hang where a background process started by Claude Code (for example its updater) kept the output pipe open after `claude` exited. The read waited forever while holding the probe lock, so the widget stayed at "Not connected" and Refresh did nothing. The read now stops 3 seconds after the process exits and the probe is always released.
 - Claude: failed account checks are now cached for 10 seconds instead of 5 minutes, so signing in or fixing the setup takes effect on the next refresh. Successful checks are still cached for 5 minutes.
 - Added regression tests for both changes.
 
