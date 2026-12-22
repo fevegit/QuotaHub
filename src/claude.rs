@@ -15,7 +15,7 @@ use std::{
     io::Read,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::{mpsc, Arc, Mutex},
+    sync::{atomic::{AtomicBool, Ordering}, mpsc, Arc, Mutex},
     time::{Duration, Instant},
 };
 
@@ -34,6 +34,8 @@ const USAGE_TIMEOUT: Duration = Duration::from_secs(45);
 /// After Claude Code exits, how long to keep waiting for its output pipe to close. A background
 /// process started by Claude Code (for example its updater) can inherit the pipe and keep it open.
 const DRAIN_GRACE: Duration = Duration::from_secs(3);
+/// How long a blocked pipe read is cancelled repeatedly before the reader is given up on.
+const CANCEL_WINDOW: Duration = Duration::from_secs(3);
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const FIVE_HOUR_MINUTES: i64 = 300;
 const WEEK_MINUTES: i64 = 10080;
@@ -242,6 +244,16 @@ mod tree {
         }
     }
 
+    /// Fallback when the job could not be created or joined: `taskkill /T` walks the parent links.
+    pub fn kill_by_pid(pid: u32) {
+        use std::{os::windows::process::CommandExt, process::{Command, Stdio}};
+        let _ = Command::new("taskkill")
+            .args(["/PID", &pid.to_string(), "/T", "/F"])
+            .creation_flags(super::CREATE_NO_WINDOW)
+            .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
+            .status();
+    }
+
     pub fn raw(out: &ChildStdout) -> isize {
         out.as_raw_handle() as isize
     }
@@ -264,6 +276,7 @@ mod tree {
         }
         pub fn kill(&self) {}
     }
+    pub fn kill_by_pid(_: u32) {}
     pub fn raw(_: &ChildStdout) -> isize {
         0
     }
@@ -277,8 +290,19 @@ mod tree {
 /// A descendant that inherited the pipe (for example an updater) is left alone on a normal exit,
 /// but it can no longer keep a reader thread or the probe lock occupied.
 fn run_bounded(cmd: &mut Command, timeout: Duration, grace: Duration) -> Result<Vec<u8>, RunError> {
+    run_bounded_with(cmd, timeout, grace, tree::Job::adopt)
+}
+
+/// `run_bounded` with the job creation injectable, so the "job unavailable" path can be tested.
+fn run_bounded_with(
+    cmd: &mut Command,
+    timeout: Duration,
+    grace: Duration,
+    adopt: fn(&Child) -> Option<tree::Job>,
+) -> Result<Vec<u8>, RunError> {
     let mut child = cmd.spawn().map_err(|_| RunError::Start)?;
-    let job = tree::Job::adopt(&child);
+    // If this fails (no job support, or the process already left) the timeout falls back to taskkill /T.
+    let job = adopt(&child);
     let Some(stdout) = child.stdout.take() else {
         kill_tree(&mut child, job.as_ref());
         return Err(RunError::Output);
@@ -289,13 +313,16 @@ fn run_bounded(cmd: &mut Command, timeout: Duration, grace: Duration) -> Result<
     let pipe_keep = Arc::new(Mutex::new(stdout));
     let buf = Arc::new(Mutex::new(Vec::new()));
     let (done_tx, done_rx) = mpsc::channel::<()>();
+    // Set before any cancel: the reader never starts a new read once it is set.
+    let stop = Arc::new(AtomicBool::new(false));
     let reader = {
+        let stop = Arc::clone(&stop);
         let (pipe, sink) = (Arc::clone(&pipe_keep), Arc::clone(&buf));
         #[cfg(test)]
         LIVE_READERS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         std::thread::spawn(move || {
             let mut chunk = [0u8; 8192];
-            loop {
+            while !stop.load(Ordering::SeqCst) {
                 let read = pipe.lock().unwrap_or_else(|e| e.into_inner()).read(&mut chunk);
                 match read {
                     Ok(0) | Err(_) => break,
@@ -307,13 +334,20 @@ fn run_bounded(cmd: &mut Command, timeout: Duration, grace: Duration) -> Result<
             let _ = done_tx.send(());
         })
     };
-    // Waits for the reader to end; if the pipe is still held open, cancels the read and retries.
+    // Waits for the reader to end. If the pipe is still held open, raises `stop` and cancels the read
+    // again and again: one cancel is lost if the reader has not entered ReadFile yet, but then it
+    // either sees `stop` before its next read or is cancelled by the next attempt.
     let finish = |wait: Duration| {
-        if done_rx.recv_timeout(wait).is_err() {
-            tree::cancel_read(raw);
-            let _ = done_rx.recv_timeout(Duration::from_secs(2));
+        let mut ended = done_rx.recv_timeout(wait).is_ok();
+        if !ended {
+            stop.store(true, Ordering::SeqCst);
+            let until = Instant::now() + CANCEL_WINDOW;
+            while !ended && Instant::now() < until {
+                tree::cancel_read(raw);
+                ended = done_rx.recv_timeout(Duration::from_millis(10)).is_ok();
+            }
         }
-        if done_rx.try_recv().is_ok() || reader.is_finished() {
+        if ended {
             let _ = reader.join();
         }
     };
@@ -335,8 +369,9 @@ fn run_bounded(cmd: &mut Command, timeout: Duration, grace: Duration) -> Result<
 }
 
 fn kill_tree(child: &mut Child, job: Option<&tree::Job>) {
-    if let Some(job) = job {
-        job.kill();
+    match job {
+        Some(job) => job.kill(),
+        None => tree::kill_by_pid(child.id()),
     }
     let _ = child.kill();
     let _ = child.wait();
@@ -687,6 +722,20 @@ What's contributing to your usage?\nApproximate · sessions on this machine only
         cmd
     }
 
+    /// Counts processes whose command line contains `ping -n <n> 127`, waiting up to 6 s for them to
+    /// disappear (termination is asynchronous). The marker is assembled inside PowerShell so the
+    /// checker's own command line does not contain it.
+    #[cfg(windows)]
+    fn pings_alive(n: u32) -> String {
+        use std::os::windows::process::CommandExt;
+        let script = format!(
+            "$m='ping -n '+'{n} 127'; for($i=0;$i -lt 12;$i++){{ $c=@(Get-CimInstance Win32_Process | Where-Object {{ $_.CommandLine -like ('*'+$m+'*') }}).Count; if($c -eq 0){{break}}; Start-Sleep -Milliseconds 500 }}; $c"
+        );
+        let out = Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", &script])
+            .creation_flags(CREATE_NO_WINDOW).output().unwrap();
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    }
+
     #[cfg(windows)]
     fn live_readers() -> usize {
         LIVE_READERS.load(std::sync::atomic::Ordering::SeqCst)
@@ -721,12 +770,49 @@ What's contributing to your usage?\nApproximate · sessions on this machine only
             assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
             assert_eq!(live_readers(), 0, "reader thread left behind");
         }
-        // No ping from those runs may still be alive. The marker is assembled inside PowerShell so the
-        // checker's own command line does not contain it.
-        let script = "$m='ping -n 6'+'1 127'; @(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like ('*'+$m+'*') }).Count";
-        use std::os::windows::process::CommandExt;
-        let out = Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", script]).creation_flags(CREATE_NO_WINDOW).output().unwrap();
-        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "0", "orphan process left behind");
+        // No ping from those runs may still be alive.
+        assert_eq!(pings_alive(61), "0", "orphan process left behind");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn cancel_never_leaves_the_reader_blocked_whatever_the_timing() {
+        let _serial = PROCESS_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        // A zero grace fires the cancel at arbitrary points relative to the reader's first/next read,
+        // including before it has entered ReadFile. Every run must still end with no reader alive.
+        for i in 0..40u64 {
+            let mut cmd = cmd_line("echo {\"\"ok\"\":1}& start /b ping -n 6 127.0.0.1");
+            let grace = Duration::from_millis(i % 4);
+            let started = Instant::now();
+            let _ = run_bounded(&mut cmd, Duration::from_secs(20), grace).unwrap();
+            assert!(started.elapsed() < Duration::from_secs(3), "run {i} blocked: {:?}", started.elapsed());
+            assert_eq!(live_readers(), 0, "run {i}: reader still blocked after cancel");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn without_a_job_the_timeout_still_ends_the_tree() {
+        let _serial = PROCESS_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        // AssignProcessToJobObject failing is simulated by adopting nothing.
+        for _ in 0..3 {
+            let mut cmd = cmd_line("ping -n 62 127.0.0.1");
+            let err = run_bounded_with(&mut cmd, Duration::from_millis(800), Duration::from_millis(300), |_| None).unwrap_err();
+            assert_eq!(err, RunError::Timeout);
+            assert_eq!(live_readers(), 0, "reader thread left behind");
+        }
+        assert_eq!(pings_alive(62), "0", "orphan process left behind");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_job_cannot_be_joined_twice_and_failure_is_reported_not_fatal() {
+        let _serial = PROCESS_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        // A child that already exited cannot join a job: adopt must say so (None), not panic.
+        let mut cmd = cmd_line("exit 0");
+        let mut child = cmd.spawn().unwrap();
+        let _ = child.wait();
+        assert!(tree::Job::adopt(&child).is_none());
     }
 
     #[cfg(windows)]
