@@ -127,18 +127,14 @@ fn no_window(cmd: &mut Command) -> &mut Command {
 }
 
 fn run_auth(exe: &Path) -> Result<Value, String> {
-    let (tx, rx) = mpsc::channel();
-    let exe = exe.to_path_buf();
-    std::thread::spawn(move || {
-        let mut cmd = Command::new(exe);
-        no_window(cmd.args(["auth", "status", "--json"]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()));
-        let _ = tx.send(cmd.output());
-    });
-    let output = rx
-        .recv_timeout(AUTH_TIMEOUT)
-        .map_err(|_| "Claude Code auth status timed out".to_string())?
-        .map_err(|_| "Could not start Claude Code".to_string())?;
-    serde_json::from_slice(&output.stdout).map_err(|_| "Claude Code auth status unavailable".to_string())
+    let mut cmd = Command::new(exe);
+    no_window(cmd.args(["auth", "status", "--json"]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()));
+    let stdout = run_bounded(&mut cmd, AUTH_TIMEOUT, DRAIN_GRACE).map_err(|e| match e {
+        RunError::Start => "Could not start Claude Code".to_string(),
+        RunError::Timeout => "Claude Code auth status timed out".to_string(),
+        RunError::Output => "Claude Code auth status unavailable".to_string(),
+    })?;
+    serde_json::from_slice(&stdout).map_err(|_| "Claude Code auth status unavailable".to_string())
 }
 
 /// Last account check. Successes live for `AUTH_TTL`, failures only for `AUTH_ERROR_TTL`.
@@ -186,43 +182,164 @@ fn run_usage(exe: &Path) -> Result<Vec<u8>, String> {
     .stdin(Stdio::null())
     .stdout(Stdio::piped())
     .stderr(Stdio::null()));
-    let child = cmd.spawn().map_err(|_| "Could not start Claude Code".to_string())?;
-    collect_output(child, USAGE_TIMEOUT, DRAIN_GRACE)
+    run_bounded(&mut cmd, USAGE_TIMEOUT, DRAIN_GRACE).map_err(|e| match e {
+        RunError::Start => "Could not start Claude Code".to_string(),
+        RunError::Timeout => "Claude usage check timed out".to_string(),
+        RunError::Output => "Could not read Claude Code output".to_string(),
+    })
 }
 
-/// Waits for `child` (killed after `timeout`) and returns what it wrote to stdout.
-/// Never blocks past `grace` once the child has exited: a descendant that inherited the
-/// pipe can hold it open indefinitely, and a stuck read would freeze every later refresh.
-fn collect_output(mut child: Child, timeout: Duration, grace: Duration) -> Result<Vec<u8>, String> {
-    let mut stdout = child.stdout.take().ok_or("Could not read Claude Code output")?;
-    let buf = Arc::new(Mutex::new(Vec::new()));
-    let (done_tx, done_rx) = mpsc::channel::<()>();
-    let sink = Arc::clone(&buf);
-    std::thread::spawn(move || {
-        let mut chunk = [0u8; 8192];
-        loop {
-            match stdout.read(&mut chunk) {
-                Ok(0) | Err(_) => break,
-                Ok(n) => sink.lock().unwrap_or_else(|e| e.into_inner()).extend_from_slice(&chunk[..n]),
+/// Reader threads that have not ended yet (tests assert it returns to zero).
+#[cfg(test)]
+static LIVE_READERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+#[derive(Debug, PartialEq)]
+enum RunError {
+    Start,
+    Timeout,
+    Output,
+}
+
+/// Groups a child and everything it starts so a timeout can end the whole tree, not just the
+/// direct child. Without it a stuck `claude` would leave its helpers running after every probe.
+#[cfg(windows)]
+mod tree {
+    use std::{os::windows::io::AsRawHandle, process::{Child, ChildStdout}};
+    use windows::Win32::{
+        Foundation::{CloseHandle, HANDLE},
+        System::{
+            IO::CancelIoEx,
+            JobObjects::{AssignProcessToJobObject, CreateJobObjectW, TerminateJobObject},
+        },
+    };
+
+    pub struct Job(HANDLE);
+
+    impl Job {
+        /// Puts `child` in a new job. Closing the job later does not kill anything by itself.
+        pub fn adopt(child: &Child) -> Option<Job> {
+            unsafe {
+                let job = CreateJobObjectW(None, None).ok()?;
+                if AssignProcessToJobObject(job, HANDLE(child.as_raw_handle())).is_err() {
+                    let _ = CloseHandle(job);
+                    return None;
+                }
+                Some(Job(job))
             }
         }
-        let _ = done_tx.send(());
-    });
+        pub fn kill(&self) {
+            unsafe {
+                let _ = TerminateJobObject(self.0, 1);
+            }
+        }
+    }
+
+    impl Drop for Job {
+        fn drop(&mut self) {
+            unsafe {
+                let _ = CloseHandle(self.0);
+            }
+        }
+    }
+
+    pub fn raw(out: &ChildStdout) -> isize {
+        out.as_raw_handle() as isize
+    }
+
+    /// Aborts a blocked read on the pipe so its reader thread can end. `raw` must still be open.
+    pub fn cancel_read(raw: isize) {
+        unsafe {
+            let _ = CancelIoEx(HANDLE(raw as *mut core::ffi::c_void), None);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+mod tree {
+    use std::process::{Child, ChildStdout};
+    pub struct Job;
+    impl Job {
+        pub fn adopt(_: &Child) -> Option<Job> {
+            None
+        }
+        pub fn kill(&self) {}
+    }
+    pub fn raw(_: &ChildStdout) -> isize {
+        0
+    }
+    pub fn cancel_read(_: isize) {}
+}
+
+/// Starts `cmd` (stdout must be piped) and returns what it wrote to stdout.
+///
+/// Bounded in time and cleanup: after `timeout` the child and its whole process tree are killed;
+/// once the child has exited, the pipe is given `grace` to close, then the read is cancelled.
+/// A descendant that inherited the pipe (for example an updater) is left alone on a normal exit,
+/// but it can no longer keep a reader thread or the probe lock occupied.
+fn run_bounded(cmd: &mut Command, timeout: Duration, grace: Duration) -> Result<Vec<u8>, RunError> {
+    let mut child = cmd.spawn().map_err(|_| RunError::Start)?;
+    let job = tree::Job::adopt(&child);
+    let Some(stdout) = child.stdout.take() else {
+        kill_tree(&mut child, job.as_ref());
+        return Err(RunError::Output);
+    };
+    // The pipe stays alive in `pipe_keep` until this function returns, so cancelling the read can
+    // never touch a closed (or reused) handle.
+    let raw = tree::raw(&stdout);
+    let pipe_keep = Arc::new(Mutex::new(stdout));
+    let buf = Arc::new(Mutex::new(Vec::new()));
+    let (done_tx, done_rx) = mpsc::channel::<()>();
+    let reader = {
+        let (pipe, sink) = (Arc::clone(&pipe_keep), Arc::clone(&buf));
+        #[cfg(test)]
+        LIVE_READERS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        std::thread::spawn(move || {
+            let mut chunk = [0u8; 8192];
+            loop {
+                let read = pipe.lock().unwrap_or_else(|e| e.into_inner()).read(&mut chunk);
+                match read {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => sink.lock().unwrap_or_else(|e| e.into_inner()).extend_from_slice(&chunk[..n]),
+                }
+            }
+            #[cfg(test)]
+            LIVE_READERS.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+            let _ = done_tx.send(());
+        })
+    };
+    // Waits for the reader to end; if the pipe is still held open, cancels the read and retries.
+    let finish = |wait: Duration| {
+        if done_rx.recv_timeout(wait).is_err() {
+            tree::cancel_read(raw);
+            let _ = done_rx.recv_timeout(Duration::from_secs(2));
+        }
+        if done_rx.try_recv().is_ok() || reader.is_finished() {
+            let _ = reader.join();
+        }
+    };
     let deadline = Instant::now() + timeout;
     loop {
         match child.try_wait() {
             Ok(Some(_)) => break,
             Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
             _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err("Claude usage check timed out".into());
+                kill_tree(&mut child, job.as_ref());
+                finish(Duration::from_millis(500));
+                return Err(RunError::Timeout);
             }
         }
     }
-    let _ = done_rx.recv_timeout(grace);
+    finish(grace);
     let bytes = std::mem::take(&mut *buf.lock().unwrap_or_else(|e| e.into_inner()));
     Ok(bytes)
+}
+
+fn kill_tree(child: &mut Child, job: Option<&tree::Job>) {
+    if let Some(job) = job {
+        job.kill();
+    }
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 #[derive(Debug, PartialEq)]
@@ -556,30 +673,78 @@ What's contributing to your usage?\nApproximate · sessions on this machine only
         assert!(parse_usage_json(ok.as_bytes(), now).unwrap().session.is_some());
     }
 
+    /// Serializes the process tests so the live-reader counter is meaningful.
     #[cfg(windows)]
-    #[test]
-    fn output_is_returned_when_a_descendant_keeps_the_pipe_open() {
+    static PROCESS_TESTS: Mutex<()> = Mutex::new(());
+
+    #[cfg(windows)]
+    fn cmd_line(script: &str) -> Command {
         use std::os::windows::process::CommandExt;
-        // cmd exits at once; the background ping inherits stdout and holds the pipe for ~7 seconds.
         let mut cmd = Command::new("cmd");
-        cmd.raw_arg("/S /C \"echo {\"\"ok\"\":1}& start /b ping -n 8 127.0.0.1\"")
+        cmd.raw_arg(format!("/S /C \"{script}\""))
             .creation_flags(CREATE_NO_WINDOW)
             .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
-        let started = Instant::now();
-        let bytes = collect_output(cmd.spawn().unwrap(), Duration::from_secs(20), Duration::from_millis(500)).unwrap();
-        assert!(started.elapsed() < Duration::from_secs(4), "blocked on the inherited pipe: {:?}", started.elapsed());
-        assert!(String::from_utf8_lossy(&bytes).contains("ok"));
+        cmd
+    }
+
+    #[cfg(windows)]
+    fn live_readers() -> usize {
+        LIVE_READERS.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     #[cfg(windows)]
     #[test]
-    fn slow_child_is_killed_at_the_timeout() {
+    fn output_is_returned_when_a_descendant_keeps_the_pipe_open() {
+        let _serial = PROCESS_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        // cmd exits at once; the background ping inherits stdout and holds the pipe for ~7 seconds.
+        // Repeated runs must neither block on it nor leave reader threads behind.
+        for _ in 0..6 {
+            let mut cmd = cmd_line("echo {\"\"ok\"\":1}& start /b ping -n 8 127.0.0.1");
+            let started = Instant::now();
+            let bytes = run_bounded(&mut cmd, Duration::from_secs(20), Duration::from_millis(300)).unwrap();
+            assert!(started.elapsed() < Duration::from_secs(4), "blocked on the inherited pipe: {:?}", started.elapsed());
+            assert!(String::from_utf8_lossy(&bytes).contains("ok"));
+            assert_eq!(live_readers(), 0, "reader thread left behind");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn timeout_ends_the_whole_process_tree_and_the_reader() {
+        let _serial = PROCESS_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        // cmd waits on a long ping that holds the pipe; the timeout must end both.
+        for _ in 0..5 {
+            let mut cmd = cmd_line("ping -n 61 127.0.0.1");
+            let started = Instant::now();
+            let err = run_bounded(&mut cmd, Duration::from_millis(600), Duration::from_millis(300)).unwrap_err();
+            assert_eq!(err, RunError::Timeout);
+            assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
+            assert_eq!(live_readers(), 0, "reader thread left behind");
+        }
+        // No ping from those runs may still be alive. The marker is assembled inside PowerShell so the
+        // checker's own command line does not contain it.
+        let script = "$m='ping -n 6'+'1 127'; @(Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like ('*'+$m+'*') }).Count";
         use std::os::windows::process::CommandExt;
+        let out = Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", script]).creation_flags(CREATE_NO_WINDOW).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "0", "orphan process left behind");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_stuck_child_is_reported_as_a_timeout() {
+        let _serial = PROCESS_TESTS.lock().unwrap_or_else(|e| e.into_inner());
         let mut cmd = Command::new("ping");
-        cmd.args(["-n", "30", "127.0.0.1"]).creation_flags(CREATE_NO_WINDOW)
-            .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
-        let err = collect_output(cmd.spawn().unwrap(), Duration::from_millis(300), Duration::from_millis(300)).unwrap_err();
-        assert_eq!(err, "Claude usage check timed out");
+        cmd.args(["-n", "30", "127.0.0.1"]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+        let err = run_bounded(&mut cmd, Duration::from_millis(300), Duration::from_millis(300)).unwrap_err();
+        assert_eq!(err, RunError::Timeout);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn missing_executable_is_a_start_error() {
+        let mut cmd = Command::new("quotahub-no-such-claude.exe");
+        cmd.stdout(Stdio::piped());
+        assert_eq!(run_bounded(&mut cmd, Duration::from_secs(1), Duration::from_secs(1)), Err(RunError::Start));
     }
 
     #[test]
