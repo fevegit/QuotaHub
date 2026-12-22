@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Claude: accept Claude Code accounts that report `authMethod` `oauth_token` (for example from `claude setup-token`) when they also report a subscription plan. API keys, tokens without a plan, and any `apiProvider` other than `firstParty` (Bedrock, Vertex, Foundry, gateways) are still rejected.
+- Claude: failed account checks are now cached for 10 seconds instead of 5 minutes, so signing in or fixing the setup takes effect on the next refresh. Successful checks are still cached for 5 minutes.
+- Added regression tests for both changes.
+
 ## 0.44.0 — Native Public Preview with Claude
 
 - Added an optional Claude Pro quota source: 5-hour and weekly limits and reset times, read through the official Claude Code `/usage` command in non-interactive mode. No model requests and no generation tokens.

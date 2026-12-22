@@ -24,7 +24,11 @@ pub const REFRESH_SECS: u64 = 300;
 /// Upper bound for retry delays after temporary errors or rate limits.
 pub const MAX_BACKOFF_SECS: u64 = 1800;
 
+/// A successful account check is reused for this long.
 const AUTH_TTL: Duration = Duration::from_secs(300);
+/// A failed account check (timeout, signed out, unsupported account) is reused only briefly, so
+/// signing in or fixing the setup takes effect on the next refresh instead of minutes later.
+const AUTH_ERROR_TTL: Duration = Duration::from_secs(10);
 const AUTH_TIMEOUT: Duration = Duration::from_secs(15);
 const USAGE_TIMEOUT: Duration = Duration::from_secs(45);
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -69,11 +73,25 @@ pub struct Auth {
 }
 
 /// Parses `claude auth status --json`. Only the subscription type and a hashed identity are kept.
+///
+/// Accepted: a Claude.ai subscription sign-in (`authMethod` "claude.ai"), or a subscription OAuth
+/// token (`authMethod` "oauth_token", e.g. from `claude setup-token`) that reports a subscription plan.
+/// Rejected: API keys and any other method, tokens without a subscription plan, and any
+/// `apiProvider` other than Anthropic's own (Bedrock, Vertex, Foundry or a custom gateway).
 pub fn parse_auth(v: &Value) -> Result<Auth, String> {
     if v.get("loggedIn").and_then(Value::as_bool) != Some(true) {
         return Err("Not signed in to Claude. Run claude login in a terminal.".into());
     }
-    if v.get("authMethod").and_then(Value::as_str) != Some("claude.ai") {
+    if v.get("apiProvider").and_then(Value::as_str).is_some_and(|p| p != "firstParty") {
+        return Err("Claude subscription account required (external providers are not used)".into());
+    }
+    let has_plan = v.get("subscriptionType").and_then(Value::as_str).is_some_and(|p| !p.trim().is_empty());
+    let subscription = match v.get("authMethod").and_then(Value::as_str) {
+        Some("claude.ai") => true,
+        Some("oauth_token") => has_plan,
+        _ => false,
+    };
+    if !subscription {
         return Err("Claude subscription account required (API-key accounts are not used)".into());
     }
     let plan = v.get("subscriptionType").and_then(Value::as_str).map(str::to_owned);
@@ -114,17 +132,29 @@ fn run_auth(exe: &Path) -> Result<Value, String> {
     serde_json::from_slice(&output.stdout).map_err(|_| "Claude Code auth status unavailable".to_string())
 }
 
-static AUTH: Mutex<Option<(Instant, Result<Auth, String>)>> = Mutex::new(None);
+/// Last account check. Successes live for `AUTH_TTL`, failures only for `AUTH_ERROR_TTL`.
+struct AuthCache(Option<(Instant, Result<Auth, String>)>);
+
+impl AuthCache {
+    fn get(&self, now: Instant) -> Option<Result<Auth, String>> {
+        let (at, result) = self.0.as_ref()?;
+        let ttl = if result.is_ok() { AUTH_TTL } else { AUTH_ERROR_TTL };
+        (now.saturating_duration_since(*at) < ttl).then(|| result.clone())
+    }
+    fn put(&mut self, now: Instant, result: Result<Auth, String>) {
+        self.0 = Some((now, result));
+    }
+}
+
+static AUTH: Mutex<AuthCache> = Mutex::new(AuthCache(None));
 
 fn auth(exe: &Path) -> Result<Auth, String> {
-    let mut slot = AUTH.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((at, result)) = slot.as_ref() {
-        if at.elapsed() < AUTH_TTL {
-            return result.clone();
-        }
+    let mut cache = AUTH.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(result) = cache.get(Instant::now()) {
+        return result;
     }
     let result = run_auth(exe).and_then(|v| parse_auth(&v));
-    *slot = Some((Instant::now(), result.clone()));
+    cache.put(Instant::now(), result.clone());
     result
 }
 
@@ -405,5 +435,50 @@ What's contributing to your usage?";
     fn auth_failures_are_explicit() {
         assert!(parse_auth(&json!({"loggedIn": false})).unwrap_err().starts_with("Not signed in"));
         assert!(parse_auth(&json!({"loggedIn": true, "authMethod": "api-key"})).is_err());
+    }
+
+    fn auth_json(method: &str, provider: Option<&str>, plan: Option<&str>) -> Value {
+        let mut v = json!({"loggedIn": true, "authMethod": method, "email": "person@example.com", "orgId": "org-1"});
+        if let Some(p) = provider { v["apiProvider"] = json!(p); }
+        if let Some(p) = plan { v["subscriptionType"] = json!(p); }
+        v
+    }
+
+    #[test]
+    fn oauth_token_subscription_is_accepted_with_same_identity_scope() {
+        let token = parse_auth(&auth_json("oauth_token", Some("firstParty"), Some("pro"))).unwrap();
+        assert_eq!(token.plan.as_deref(), Some("pro"));
+        let login = parse_auth(&auth_json("claude.ai", Some("firstParty"), Some("pro"))).unwrap();
+        assert_eq!(token, login);
+        assert!(parse_auth(&auth_json("oauth_token", None, Some("max"))).is_ok());
+    }
+
+    #[test]
+    fn api_keys_tokens_without_plan_and_external_providers_stay_rejected() {
+        for method in ["api-key", "api_key", "apiKey", "none", ""] {
+            assert!(parse_auth(&auth_json(method, Some("firstParty"), Some("pro"))).is_err(), "{method}");
+        }
+        assert!(parse_auth(&auth_json("oauth_token", Some("firstParty"), None)).is_err());
+        assert!(parse_auth(&auth_json("oauth_token", Some("firstParty"), Some(" "))).is_err());
+        for provider in ["bedrock", "vertex", "foundry", "gateway"] {
+            for method in ["claude.ai", "oauth_token"] {
+                assert!(parse_auth(&auth_json(method, Some(provider), Some("pro"))).is_err(), "{provider}/{method}");
+            }
+        }
+        assert!(parse_auth(&json!({"loggedIn": true})).is_err());
+    }
+
+    #[test]
+    fn auth_errors_are_cached_briefly_and_successes_longer() {
+        let t0 = Instant::now();
+        let ok = parse_auth(&auth_json("claude.ai", Some("firstParty"), Some("pro")));
+        let mut cache = AuthCache(None);
+        assert!(cache.get(t0).is_none());
+        cache.put(t0, Err("Claude Code auth status timed out".into()));
+        assert!(cache.get(t0 + Duration::from_secs(5)).is_some());
+        assert!(cache.get(t0 + AUTH_ERROR_TTL).is_none(), "an error must not outlive its short TTL");
+        cache.put(t0, ok.clone());
+        assert_eq!(cache.get(t0 + Duration::from_secs(200)), Some(ok));
+        assert!(cache.get(t0 + AUTH_TTL).is_none());
     }
 }

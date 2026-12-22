@@ -43,7 +43,7 @@ QuotaHub reads Claude usage only through the official Claude Code binary on your
 Requirements:
 
 - The official native Claude Code executable, usually `%USERPROFILE%\.local\bin\claude.exe`. To use another location, set `QUOTAHUB_CLAUDE_EXE` to its full path. QuotaHub does not run npm `.cmd` wrappers.
-- Signed in with a Claude.ai Pro or Max subscription: run `claude login` in a terminal. API-key-only accounts are not used.
+- Signed in with a Claude.ai Pro or Max subscription: run `claude login` in a terminal. A subscription token from `claude setup-token` also works. API keys and non-Anthropic providers (Bedrock, Vertex, Foundry, gateways) are not used.
 
 Steps:
 
