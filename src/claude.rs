@@ -176,6 +176,8 @@ fn run_usage(exe: &Path) -> Result<Vec<u8>, String> {
         "--output-format",
         "json",
         "--no-session-persistence",
+        "--setting-sources",
+        "",
         "--strict-mcp-config",
         "--settings",
         USAGE_SETTINGS,
