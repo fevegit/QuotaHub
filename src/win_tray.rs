@@ -334,14 +334,11 @@ impl App {
     }
     fn reset_balloon(&mut self,hwnd:HWND,provider:usize,message:&str) {
         play_reset_sound(provider);
-        let Some(icon)=icons::number_icon("!",icons::rgb(100,180,240),100,24,self.light)else{return;};
-        self.end_notify(hwnd);
-        let mut d=data(hwnd,NOTIFY_UID);
-        d.uFlags=NIF_ICON|NIF_MESSAGE|NIF_TIP|NIF_INFO;d.uCallbackMessage=WM_TRAY;d.hIcon=icon;d.dwInfoFlags=NIIF_INFO;
-        icons::fill_wide(&mut d.szTip,"QuotaHub");
-        icons::fill_wide(&mut d.szInfoTitle,if provider==0{"QuotaHub · OpenAI"}else{"QuotaHub · Claude"});
-        icons::fill_wide(&mut d.szInfo,message);
-        unsafe{if Shell_NotifyIconW(NIM_ADD,&d).as_bool(){self.notify_icon=Some(icon);SetTimer(Some(hwnd),NOTIFY_TIMER,60000,None);}else{let _=DestroyIcon(icon);}}
+        let entry=quotahub::reset_alerts::Entry{provider,message:message.into(),observed:0};
+        if let Err(e)=reset_toast(provider,message,entry.url(),entry.announced_at()) {
+            eprintln!("Reset toast failed: {e}");
+        }
+        let _=hwnd;
     }
     fn end_notify(&mut self,hwnd:HWND){unsafe{let _=KillTimer(Some(hwnd),NOTIFY_TIMER);let _=Shell_NotifyIconW(NIM_DELETE,&data(hwnd,NOTIFY_UID));if let Some(icon)=self.notify_icon.take(){let _=DestroyIcon(icon);}}}
     fn notify(&mut self,hwnd:HWND,notices:&[Notice]){if notices.is_empty(){return;}let mut warning=false;let mut text=Vec::new();for n in notices{match *n{Notice::Low(i,v)=>{warning=true;text.push(format!("{}: {v}% {}",tr(if i==0{"5-hour limit"}else{"Weekly limit"}),tr("remaining")));},Notice::Renewed(i)=>text.push(format!("{} · {}",tr(if i==0{"5-hour limit"}else{"Weekly limit"}),tr("renewed")))}}let level=notices.iter().filter_map(|n|if let Notice::Low(_,v)=n{Some(*v)}else{None}).min().unwrap_or(100);let flags:NOTIFY_ICON_INFOTIP_FLAGS=if warning{NIIF_WARNING}else{NIIF_INFO};let Some(icon)=icons::number_icon(&level.to_string(),icons::rgb(100,180,240),level,24,self.light)else{return;};self.end_notify(hwnd);let mut d=data(hwnd,NOTIFY_UID);d.uFlags=NIF_ICON|NIF_MESSAGE|NIF_TIP|NIF_INFO;d.uCallbackMessage=WM_TRAY;d.hIcon=icon;d.dwInfoFlags=flags;icons::fill_wide(&mut d.szTip,"QuotaHub");icons::fill_wide(&mut d.szInfoTitle,&format!("QuotaHub · {}",self.settings.provider.name()));icons::fill_wide(&mut d.szInfo,&text.join("\n"));unsafe{if Shell_NotifyIconW(NIM_ADD,&d).as_bool(){self.notify_icon=Some(icon);SetTimer(Some(hwnd),NOTIFY_TIMER,60000,None);}else{let _=DestroyIcon(icon);}}}
@@ -366,7 +363,7 @@ impl App {
             200=>cfg.enabled=!cfg.enabled,
             201=>cfg.reminders=!cfg.reminders,
             202|203=>{if let Some(path)=browse_reset_file(hwnd,false){cfg.sounds[(cmd-202)as usize]=Some(path.to_string_lossy().into_owned());}},
-            204|205=>{self.reset_balloon(hwnd,(cmd-204)as usize,"QuotaHub test");return;},
+            204|205=>{self.reset_balloon(hwnd,(cmd-204)as usize,"Test notification from QuotaHub");return;},
             206=>{if let Some(path)=browse_reset_file(hwnd,true){
                 if let Some(import)=quotahub::settings::read_json::<Config>(&path) {
                     if import.topics.iter().flatten().all(|s|quotahub::reset_alerts::valid_topic(s)) && import.topics.iter().any(Option::is_some) {cfg.topics=import.topics;}
@@ -498,6 +495,30 @@ fn menu(hwnd: HWND) {
     }
 }
 
+fn register_toasts() {
+    unsafe { let _=windows::Win32::System::WinRT::RoInitialize(windows::Win32::System::WinRT::RO_INIT_MULTITHREADED); }
+    use windows::Win32::System::Registry::*;
+    use windows::core::PCWSTR;
+    unsafe {
+        let mut key=HKEY::default();
+        if RegCreateKeyExW(HKEY_CURRENT_USER,w!("Software\\Classes\\AppUserModelId\\QuotaHub.ResetAlerts"),None,PCWSTR::null(),REG_OPTION_NON_VOLATILE,KEY_SET_VALUE,None,&mut key,None).is_ok() {
+            let name:Vec<u8>="QuotaHub Reset Alerts\0".encode_utf16().flat_map(u16::to_le_bytes).collect();
+            let _=RegSetValueExW(key,w!("DisplayName"),None,REG_SZ,Some(&name));
+            let _=RegCloseKey(key);
+        }
+    }
+}
+fn reset_toast(provider:usize,message:&str,url:Option<&str>,at:Option<i64>)->windows::core::Result<()> {
+    use windows::{core::HSTRING,Data::Xml::Dom::XmlDocument,UI::Notifications::{ToastNotification,ToastNotificationManager}};
+    fn escape(s:&str)->String {s.replace('&',"&amp;").replace('<',"&lt;").replace('>',"&gt;").replace('"',"&quot;").replace('\'',"&apos;")}
+    let title=if provider==0{"QuotaHub - OpenAI"}else{"QuotaHub - Claude"};
+    let date=at.and_then(|t|chrono::DateTime::from_timestamp(t,0)).map(|d|d.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M %Z").to_string()).unwrap_or_default();
+    let action=url.map(|u|format!(r#"<actions><action content="Original source" activationType="protocol" arguments="{}" /></actions>"#,escape(u))).unwrap_or_default();
+    let xml=format!(r#"<toast duration="long"><visual><binding template="ToastGeneric"><text>{title}</text><text>{}</text><text>{date}</text></binding></visual><audio silent="true"/>{action}</toast>"#,escape(message));
+    let doc=XmlDocument::new()?; doc.LoadXml(&HSTRING::from(xml))?;
+    let toast=ToastNotification::CreateToastNotification(&doc)?;
+    ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from("QuotaHub.ResetAlerts"))?.Show(&toast)
+}
 #[link(name="winmm")]
 unsafe extern "system" { fn PlaySoundW(sound:*const u16, module:*mut std::ffi::c_void, flags:u32)->i32; }
 thread_local! { static SOUND:RefCell<Vec<u8>>=const {RefCell::new(Vec::new())}; }
@@ -643,6 +664,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
     }
 }
 pub fn run() {
+    register_toasts();
     unsafe {
         if std::env::args().any(|a| a == "--stop") {
             let Ok(hwnd) = FindWindowW(w!("QuotaHub.Tray.Preview"), None) else {
