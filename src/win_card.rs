@@ -148,6 +148,17 @@ impl Canvas {
 }
 
 /// Ink coverage of `text`, cropped to the drawn pixels. Same technique as the original widget:
+impl Mask { pub(crate) fn empty()->Self {Self{w:0,h:0,a:Vec::new()}} }
+pub(crate) fn logo_mask(i:usize, size:i32)->Mask {
+    const OPENAI:&[u8]=include_bytes!("../res/reset-openai-mask.raw");
+    const CLAUDE:&[u8]=include_bytes!("../res/reset-claude-mask.raw");
+    let src=if i==0 {OPENAI} else {CLAUDE};
+    let size=size.max(1);
+    let mut a=Vec::with_capacity((size*size) as usize);
+    for y in 0..size {for x in 0..size {a.push(src[((y*24/size)*24+x*24/size) as usize]);}}
+    Mask{w:size,h:size,a}
+}
+
 /// ClearType text, white on black (black on white for a light taskbar), coverage = RGB average.
 pub(crate) struct Mask {
     pub(crate) w: i32,
@@ -379,6 +390,57 @@ pub fn content(f:&mut CardFonts,s:f32,light:bool,i:usize,wnd:Option<&Window>,cou
  y=bottom+px(10.);let ago=mask(tr(if i==0{"5h ago"}else{"24h ago"}),f.small,light);let mid=mask(tr(if projection.is_some(){"Now"}else if i==0{"2h 30m ago"}else{"12h ago"}),f.small,light);let now=mask(tr(if projection.is_none(){"Now"}else if i==0{"in 5h"}else{"in 24h"}),f.small,light);cv.draw(&ago,pad,y,dim,255);cv.draw(&mid,(w-mid.w)/2,y,dim,255);cv.draw(&now,x1-now.w,y,dim,255);
  Rc::new(CardContent{sig:0,key:i.to_string(),w,h,px:cv.px,half:Default::default()})
 }
+pub(crate) fn upcoming(e:&quotahub::reset_alerts::Entry,now:i64)->bool {
+ !e.is_test() && e.message.to_lowercase().contains("announced") &&
+    e.announced_at().is_none_or(|t|t>now)
+}
+pub fn unified(f:&mut CardFonts,s:f32,light:bool,providers:&[Option<quotahub::model::Snapshot>;2],points:&[std::sync::Arc<Vec<Point>>;2],settings:quotahub::settings::Settings)->Rc<CardContent>{
+ f.ensure(s);let px=|v:f32|(v*s).round() as i32;
+ let w=px(WIDTH);let h=px(HEIGHT);let pad=px(16.);
+ let fg=if light{rgb(0,0,0)}else{rgb(255,255,255)};
+ let dim=if light{rgb(96,96,96)}else{rgb(170,170,170)};
+ let blue=if light{rgb(0,103,192)}else{rgb(96,205,255)};
+ let mut cv=Canvas{w,h,px:vec![0;(w*h) as usize]};
+ let mut y=pad;let now=chrono::Utc::now().timestamp();
+ let shown=settings.hover_providers.iter().filter(|v|**v).count().max(1) as i32;
+ let section=(h-2*pad)/shown;
+ for i in 0..2 {
+  if !settings.hover_providers[i]{continue;}
+  let top=y;let name=if i==0{"Codex"}else{"Claude"};
+  cv.draw(&logo_mask(i,px(18.)),pad,y,fg,255);
+  cv.draw(&mask(name,f.name,light),pad+px(26.),y,fg,255);y+=px(22.);
+  let snap=providers[i].as_ref().filter(|p|now.saturating_sub(p.fetched_at_unix)<=settings.interval_secs.max(300) as i64*3);
+  for (j,label) in ["5-hour limit","Weekly limit"].iter().enumerate(){
+   let val=snap.and_then(|p|if j==0{p.five_hour.as_ref()}else{p.weekly.as_ref()}).map(|v|format!("{}%",v.remaining_percent)).unwrap_or_else(||"-".into());
+   cv.draw(&mask(tr(label),f.small,light),pad,y,dim,255);
+   let m=mask(&val,f.name,light);cv.draw(&m,w-pad-m.w,y,fg,255);y+=px(17.);
+  }
+  let bottom=top+section;
+  if settings.hover_resets {
+   let view=quotahub::reset_alerts::view();
+   if let Some(e)=view.entries.iter().rev().find(|e|e.provider==i&&upcoming(e,now)){
+    let status=tr(if e.announced_at().is_some() {"Reset confirmed"}else{"Reset announced"});
+    cv.draw(&mask(status,f.small,light),pad,y,fg,255);y+=px(14.);
+    let date=e.announced_at().and_then(quotahub::reset_alerts::local_datetime).unwrap_or_else(||tr("Date pending").to_owned());
+    cv.draw(&mask(&date,f.small,light),pad,y,dim,255);y+=px(14.);
+    if let Some(t)=e.announced_at(){let m=(t-now).max(0)/60;let remaining=format!("{} {}h {}m",tr("Time remaining"),m/60,m%60);
+     cv.draw(&mask(&remaining,f.small,light),pad,y,dim,255);y+=px(14.);}
+   }
+  }
+  if settings.hover_graphs && bottom-y>=px(18.) {
+   let end=now;let start=end-18000;let x1=w-pad;let base=(y+px(32.)).min(bottom-px(4.));let high=y+px(2.);
+   for step in quotahub::chart::steps(&points[i],0,start,end){
+    let x=|t:i64|pad+((x1-pad) as i64*(t-start)/18000) as i32;
+    let yy=|v:i32|base-(base-high)*v.clamp(0,100)/100;
+    cv.line(x(step.start),yy(step.level),x(step.end),yy(step.level),px(1.),blue);
+    cv.line(x(step.end),yy(step.level),x(step.end),yy(step.end_level),px(1.),blue);
+   }
+  }
+  y=bottom;
+  if y<h-pad {cv.line(pad,y,w-pad,y,1,dim);}
+ }
+ Rc::new(CardContent{sig:0,key:"unified".into(),w,h,px:cv.px,half:Default::default()})
+}
 #[derive(Default)]
 pub struct Compositor {surface:Option<Surface>,scratch:BlurScratch}
 impl Compositor {
@@ -391,5 +453,17 @@ impl Compositor {
   if self.surface.as_ref().is_none_or(|v|v.w<full_w||v.h<h){self.surface=Surface::new(full_w+w/4,h);}
   if let Some(surface)=self.surface.as_mut(){let stride=surface.w as usize;compose_card(surface.pixels(),stride,full_w,h,&CardBg{bx,bw:w,h,radius:(8.*scale).round()as i32,bg,border},&layers,&mut self.scratch);surface.present(hwnd,POINT{x:left,y:at.y},SIZE{cx:full_w,cy:h},alpha);}
   alpha
+ }
+}
+
+#[cfg(test)] mod upcoming_tests {
+ use super::*;
+ #[test] fn only_future_or_undated_announcements_are_highlighted(){
+  let mut e=quotahub::reset_alerts::Entry{provider:0,message:"announced: reset pending".into(),observed:0};
+  assert!(upcoming(&e,0));
+  e.message="announced: PRUEBA de entrega".into();assert!(!upcoming(&e,0));
+  e.message="applied: reset".into();assert!(!upcoming(&e,0));
+  e.message="announced: 2030-01-01T12:00:00Z".into();
+  let at=e.announced_at().unwrap();assert!(upcoming(&e,at-1));assert!(!upcoming(&e,at));
  }
 }

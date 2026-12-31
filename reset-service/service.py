@@ -1,5 +1,9 @@
 """Read official RSS/Atom feeds and deliver reviewed reset candidates via ntfy."""
 import argparse
+import datetime
+import email.header
+import re
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import json
 import os
 import sqlite3
@@ -9,6 +13,35 @@ import xml.etree.ElementTree as ET
 from classifier import classify, event_key, revision_key
 from mirror import TOPIC, candidates
 import sysnote
+
+def mobile_message(provider, kind, title, url, timezone_name=None):
+    brand = 'Codex' if provider == 'openai' else 'Claude'
+    state = ('Reset aplicado' if 'applied' in kind else 'Horario modificado' if 'changed' in kind else
+             'Reset confirmado' if 'announced' in kind and re.search(r'\d{4}-\d{2}-\d{2}T', title) else
+             'Anuncio de fuente secundaria' if 'reported' in kind or 'lead' in kind else 'Reset anunciado')
+    _, times = revision_key(provider, url, kind, title, '')
+    detail = 'Fecha pendiente de confirmación'
+    if times:
+        instant = datetime.datetime.fromisoformat(times[0])
+        try:
+            local = instant.astimezone(ZoneInfo(timezone_name)) if timezone_name else instant.astimezone()
+        except ZoneInfoNotFoundError:
+            local = instant.astimezone()
+        detail = local.strftime('%d/%m/%Y · %H:%M')
+        minutes = int((instant - datetime.datetime.now(datetime.timezone.utc)).total_seconds() // 60)
+        if minutes > 0:
+            detail += f'\nTiempo restante {minutes//60} h {minutes%60} min'
+    heading = f'{brand} · {state}'
+    icon = 'openai' if provider == 'openai' else 'claude'
+    headers = {'Content-Type': 'text/plain; charset=utf-8',
+               'Title': email.header.Header(heading, 'utf-8').encode(),
+               'X-Icon': 'https://raw.githubusercontent.com/fevegit/QuotaHub/e03827e38b0c74acefc7f8d0fddd6ac46d8a8806/res/reset-' + icon + '.png'}
+    if url.startswith('https://'):
+        headers['X-Actions'] = 'view, Ver anuncio, ' + url
+        headers['X-Click'] = url
+    # Keep the original message and ISO timestamp for the Windows client.
+    body = f'{kind}: {title}\n{detail}\n{url}'
+    return body.encode(), headers
 
 def entries(data):
     root = ET.fromstring(data)
@@ -77,10 +110,10 @@ def main():
         topic = config["ntfy_topics"].get(provider)
         if not topic:
             raise ValueError("Missing ntfy topic")
+        body, headers = mobile_message(provider, kind, title, url, config.get('timezone'))
         request = urllib.request.Request(
             config.get("ntfy_server", "https://ntfy.sh").rstrip("/") + "/" + topic,
-            data=(kind + ": " + title + "\n" + url).encode(),
-            headers={"Content-Type": "text/plain; charset=utf-8"})
+            data=body, headers=headers)
         with urllib.request.urlopen(request, timeout=20) as response:
             response.read()
     next_due = {}

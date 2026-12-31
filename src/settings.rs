@@ -3,8 +3,8 @@ use serde::{Deserialize,Serialize};
 use std::{fs,io,path::{Path,PathBuf}};
 #[derive(Clone,Copy,Debug,PartialEq,Serialize,Deserialize)]
 #[serde(default)]
-pub struct Settings { pub language:crate::i18n::Language, pub dashboard_display:u32, pub counters:[CounterPrefs;2], pub defaults_revision:u32, pub interval_secs:u64, pub adaptive_refresh:bool, pub animations:bool, pub keep_history:bool, pub hover:bool, pub show_used:bool, pub alerts:bool, pub threshold:i32, pub reset_alerts:bool, pub layout:crate::layout::Layout, pub provider:crate::provider::Provider }
-impl Default for Settings { fn default()->Self{Self{language:Default::default(),dashboard_display:0,counters:[CounterPrefs::default();2],defaults_revision:1,interval_secs:60,adaptive_refresh:false,animations:true,keep_history:true,hover:true,show_used:false,alerts:false,threshold:10,reset_alerts:false,layout:Default::default(),provider:Default::default()}} }
+pub struct Settings { pub language:crate::i18n::Language, pub dashboard_display:u32, pub provider_widget:bool, pub widget_modes:[u8;2], pub widget_visible:[bool;2], pub unified_hover:bool, pub hover_providers:[bool;2], pub hover_graphs:bool, pub hover_resets:bool, pub widget_reset_indicator:bool, pub counters:[CounterPrefs;2], pub defaults_revision:u32, pub interval_secs:u64, pub adaptive_refresh:bool, pub animations:bool, pub keep_history:bool, pub hover:bool, pub show_used:bool, pub alerts:bool, pub threshold:i32, pub reset_alerts:bool, pub layout:crate::layout::Layout, pub provider:crate::provider::Provider }
+impl Default for Settings { fn default()->Self{Self{language:Default::default(),dashboard_display:0,provider_widget:false,widget_modes:[0;2],widget_visible:[true;2],unified_hover:false,hover_providers:[true;2],hover_graphs:true,hover_resets:true,widget_reset_indicator:true,counters:[CounterPrefs::default();2],defaults_revision:1,interval_secs:60,adaptive_refresh:false,animations:true,keep_history:true,hover:true,show_used:false,alerts:false,threshold:10,reset_alerts:false,layout:Default::default(),provider:Default::default()}} }
 #[derive(Clone,Copy,Debug,Default,PartialEq,Eq,Serialize,Deserialize)]
 #[serde(default)]
 pub struct CounterPrefs {pub icons:Option<bool>,pub used:Option<bool>,pub hover:Option<bool>,pub alerts:Option<bool>,pub threshold:Option<i32>,pub renewal:Option<bool>}
@@ -17,7 +17,7 @@ impl Settings {
     pub fn renewal_for(self,i:usize)->bool{self.counters[i].renewal.unwrap_or(self.reset_alerts)}
     pub fn counter_command(&mut self,cmd:u32)->bool{if !(100..132).contains(&cmd){return false;}let i=((cmd-100)/16)as usize;let c=&mut self.counters[i];match (cmd-100)%16{0=>c.icons=Some(true),1=>c.icons=Some(false),2=>c.used=Some(false),3=>c.used=Some(true),4=>c.hover=Some(!c.hover.unwrap_or(self.hover)),5=>c.alerts=Some(!c.alerts.unwrap_or(self.alerts)),6..=8=>c.threshold=Some([5,10,25][((cmd-100)%16-6)as usize]),9=>c.renewal=Some(!c.renewal.unwrap_or(self.reset_alerts)),10=>*c=CounterPrefs::default(),_=>return false}true}
 
-    pub fn normalized(mut self)->Self {if ![30,60,120,300].contains(&self.interval_secs){self.interval_secs=60;}if ![5,10,25].contains(&self.threshold){self.threshold=10;}self.layout=self.layout.normalized();for c in &mut self.counters{if c.threshold.is_some_and(|n|![5,10,25].contains(&n)){c.threshold=None;}}self}
+    pub fn normalized(mut self)->Self {self.widget_modes=self.widget_modes.map(|m|m.min(3));if ![30,60,120,300].contains(&self.interval_secs){self.interval_secs=60;}if ![5,10,25].contains(&self.threshold){self.threshold=10;}self.layout=self.layout.normalized();for c in &mut self.counters{if c.threshold.is_some_and(|n|![5,10,25].contains(&n)){c.threshold=None;}}self}
     pub fn load()->Self {
         let Some(path)=root().map(|p|p.join("settings.json")) else{return Self::default();};
         let Some(raw)=read_json::<serde_json::Value>(&path) else{return Self::default();};
