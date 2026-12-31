@@ -28,6 +28,13 @@
       "url": "https://community.openai.com/c/codex/37.json",
       "trusted_author_ids": [],
       "enabled": false
+    },
+    {
+      "provider": "openai",
+      "kind": "mirror",
+      "url": "https://community.openai.com/t/1403897.json",
+      "interval_seconds": 60,
+      "enabled": true
     }
   ]
 }

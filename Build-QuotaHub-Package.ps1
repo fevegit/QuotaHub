@@ -87,7 +87,7 @@ New-Item -ItemType Directory -Path $resPayload -Force | Out-Null
     # Copy only public relay files; never include local configuration or databases.
     $relay = Join-Path $source 'reset-service'
     New-Item -ItemType Directory -Path $relay | Out-Null
-    foreach ($name in @('classifier.py','service.py','config.example.json','quotahub-reset.service','README.md','rollback.sh','test_service.py','test_delivery.py')) {
+    foreach ($name in @('mirror.py','test_mirror.py','classifier.py','service.py','config.example.json','quotahub-reset.service','README.md','rollback.sh','test_service.py','test_delivery.py')) {
         Copy-Item -LiteralPath (Join-Path $root "reset-service/$name") -Destination $relay
     }
     [IO.Compression.ZipFile]::CreateFromDirectory($source,(Join-Path $payload 'QuotaHub-source.zip'))

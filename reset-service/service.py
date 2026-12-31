@@ -7,6 +7,7 @@ import time
 import urllib.request
 import xml.etree.ElementTree as ET
 from classifier import classify, event_key
+from mirror import TOPIC, candidates
 
 def entries(data):
     root = ET.fromstring(data)
@@ -81,11 +82,33 @@ def main():
             headers={"Content-Type": "text/plain; charset=utf-8"})
         with urllib.request.urlopen(request, timeout=20) as response:
             response.read()
+    next_due = {}
     while True:
-        for feed in config["feeds"]:
+        for index, feed in enumerate(config["feeds"]):
+            if time.monotonic() < next_due.get(index, 0):
+                continue
             if not feed.get("enabled", False):
                 continue
+            next_due[index] = time.monotonic() + max(60, feed.get("interval_seconds", config.get("interval_seconds", 300)))
             try:
+                if feed.get("kind") == "mirror":
+                    if feed["url"] != TOPIC:
+                        raise ValueError("Unsupported mirror")
+                    with urllib.request.urlopen(TOPIC, timeout=20) as response:
+                        raw = response.read(2_000_001)
+                    if len(raw) > 2_000_000:
+                        raise ValueError("Response too large")
+                    urls = candidates(json.loads(raw))
+                    initialized = db.execute("SELECT 1 FROM sent WHERE id='mirror:initialized'").fetchone()
+                    for url in urls:
+                        key = "mirror:" + url
+                        if initialized and not db.execute("SELECT 1 FROM sent WHERE id=?", (key,)).fetchone():
+                            send("openai", "community lead - verify original", "Codex reset reference", url)
+                        db.execute("INSERT OR IGNORE INTO sent VALUES (?)", (key,))
+                        db.commit()
+                    db.execute("INSERT OR IGNORE INTO sent VALUES ('mirror:initialized')")
+                    db.commit()
+                    continue
                 if feed.get("kind") == "discourse":
                     for data in forum_entries(feed["url"], set(feed.get("trusted_author_ids", []))):
                         process(feed["provider"], data, db, send)
@@ -98,7 +121,7 @@ def main():
                 process(feed["provider"], data, db, send)
             except Exception as error:
                 print("Feed failed:", type(error).__name__, flush=True)
-        time.sleep(max(60, config.get("interval_seconds", 300)))
+        time.sleep(60)
 
 if __name__ == "__main__":
     main()

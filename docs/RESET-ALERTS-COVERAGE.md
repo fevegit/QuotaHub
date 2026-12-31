@@ -218,3 +218,57 @@ de hosts para admitir una instancia autenticada. Las [notificaciones Android](ht
 
 dependen de permisos, prioridad y restricciones de batería.
 
+
+## Seguimiento de fuentes adicionales
+
+El servicio admite un espejo comunitario del hilo
+https://community.openai.com/t/28-days-of-shipping-at-openai/1403897
+consultado cada 60 segundos. El hilo enlaza publicaciones de
+https://x.com/thsottiaux y su autor indica que se actualiza automáticamente.
+El espejo es comunitario. Los avisos se etiquetan como indicios sin confirmar
+y enlazan el original en X. Se valida el ID del autor del hilo y la ruta del
+enlace. La primera consulta establece la referencia sin enviar avisos antiguos.
+No se garantiza que el autor siga actualizándolo ni que X sea accesible.
+La muestra real contenía 13 enlaces candidatos históricos. No se demostró
+una detección anterior a la aplicación de un reset.
+
+Los RSS oficiales mantienen su intervalo de 300 segundos. La consulta del
+espejo añade hasta aproximadamente 60 segundos desde su actualización, además
+del retraso del propio espejo y de la red. Windows sigue consultando ntfy cada
+300 segundos. Android depende de ntfy y sus ajustes de entrega.
+
+Los anuncios de Claude en blogs oficiales, por ejemplo
+https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6, pueden aparecer
+fuera de los RSS de estado. No se verificó un feed gratuito completo de
+anuncios de cuota de Anthropic. No se incorporó un endpoint supuesto.
+X requiere acceso verificable para monitorización directa. El foro de OpenAI
+ofrece enlaces públicos, con cobertura parcial. Discord requiere acceso
+autorizado y permisos de bot para leer canales. La inspección del nodo y
+contenedor no identificó un servicio Discord de alertas reutilizable.
+
+## Evaluación ntfy privado
+
+Tailscale está activo en el contenedor inspeccionado. Tailscale Serve puede
+proporcionar HTTPS dentro de la red privada, sujeto a las políticas del
+tailnet. https://tailscale.com/docs/features/tailscale-serve
+ntfy admite usuarios, tokens y ACL con acceso predeterminado deny-all.
+https://docs.ntfy.sh/config/
+No se desplegó una instancia nueva. El cliente Windows actual limita el host
+a ntfy.sh y necesita cambios para admitir una instancia autenticada.
+El servicio público actual usa nombres secretos y no autentica al emisor.
+Una instancia propia puede requerir entrega instantánea en Android y mantener
+una conexión, con efecto sobre la batería.
+
+## Prueba Samsung
+
+Suscribe ntfy a los dos temas privados ya configurados, usando el archivo local
+de suscripciones. Permite notificaciones y actividad en segundo plano.
+En Samsung revisa Ajustes > Aplicaciones > ntfy > Batería y las aplicaciones
+en suspensión. Activa entrega instantánea si es necesario y asigna sonidos
+en los ajustes de canales de notificación disponibles.
+
+Apaga el PC y bloquea el teléfono. Desde otro dispositivo con acceso SSH al
+contenedor, el administrador puede publicar un mensaje de prueba en cada tema
+leyendo los nombres desde la configuración privada. Comprueba hora y sonido
+en ambos avisos. En esta validación el servidor ntfy aceptó ambos mensajes
+de prueba con HTTP 200. La recepción física queda pendiente.
