@@ -548,8 +548,9 @@ fn reset_toast(provider:usize,message:&str,url:Option<&str>,at:Option<i64>)->win
     fn escape(s:&str)->String {s.replace('&',"&amp;").replace('<',"&lt;").replace('>',"&gt;").replace('"',"&quot;").replace('\'',"&apos;")}
     let title=if provider==0{"QuotaHub - OpenAI"}else{"QuotaHub - Claude"};
     let date=at.and_then(|t|chrono::DateTime::from_timestamp(t,0)).map(|d|d.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M %Z").to_string()).unwrap_or_default();
-    let action=url.map(|u|format!(r#"<actions><action content="Original source" activationType="protocol" arguments="{}" /></actions>"#,escape(u))).unwrap_or_default();
-    let xml=format!(r#"<toast duration="long"><visual><binding template="ToastGeneric"><text>{title}</text><text>{}</text><text>{date}</text></binding></visual><audio silent="true"/>{action}</toast>"#,escape(message));
+    let source=url.map(|u|format!(r#"<action content="Original source" activationType="protocol" arguments="{}" />"#,escape(u))).unwrap_or_default();
+    let action=format!(r#"<actions>{source}<action content="Dismiss" activationType="system" arguments="dismiss" /></actions>"#);
+    let xml=format!(r#"<toast scenario="reminder"><visual><binding template="ToastGeneric"><text>{title}</text><text>{}</text><text>{date}</text></binding></visual><audio silent="true"/>{action}</toast>"#,escape(message));
     let doc=XmlDocument::new()?; doc.LoadXml(&HSTRING::from(xml))?;
     let toast=ToastNotification::CreateToastNotification(&doc)?;
     ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from("QuotaHub.ResetAlerts"))?.Show(&toast)
