@@ -168,7 +168,7 @@ fn settings_page(c:&mut Draw,d:&Data,tab:usize){let t=c.t;let a=d.settings;let l
   for (i,e) in v.entries.iter().rev().skip(v.page*3).take(3).enumerate() {
    let label=if e.provider==0{"OpenAI"}else{"Claude"};
    let summary=e.message.lines().next().unwrap_or("").chars().take(38).collect::<String>();
-   let text=format!("{label}: {summary}");
+   let text=if let Some(date)=e.announced_at().and_then(quotahub::reset_alerts::local_datetime) {format!("{label}: {date}")}else{format!("{label}: {summary}")};
    if e.url().is_some() {c.button(&text,444.,360.+i as f32*36.,350.,32.,false,true);}
    else {c.tx(&text,444.,360.+i as f32*36.,350.,24.,12.,400,t.text);}
   }
