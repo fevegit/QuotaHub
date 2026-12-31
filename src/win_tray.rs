@@ -335,8 +335,8 @@ impl App {
     fn reset_balloon(&mut self,hwnd:HWND,provider:usize,message:&str) {
         play_reset_sound(provider);
         let entry=quotahub::reset_alerts::Entry{provider,message:message.into(),observed:0};
-        if toast_disabled() || reset_toast(provider,message,entry.url(),entry.announced_at()).is_err() {
-            reset_popup(provider,message,entry.url(),entry.announced_at());
+        if let Err(error)=reset_toast(provider,message,entry.url(),entry.announced_at()) {
+            eprintln!("Reset toast failed: {error}");
         }
         let _=hwnd;
     }
@@ -495,41 +495,6 @@ fn menu(hwnd: HWND) {
     }
 }
 
-fn toast_disabled()->bool {
-    use windows::Win32::System::Registry::*;
-    let mut value=1u32;
-    let mut size=4u32;
-    unsafe {RegGetValueW(HKEY_CURRENT_USER,w!("Software\\Microsoft\\Windows\\CurrentVersion\\PushNotifications"),w!("ToastEnabled"),RRF_RT_REG_DWORD,None,Some((&mut value as *mut u32).cast()),Some(&mut size)).is_ok() && value==0}
-}
-thread_local! {static POPUP:RefCell<(HWND,Option<String>,String)>=const {RefCell::new((HWND(std::ptr::null_mut()),None,String::new()))};}
-unsafe extern "system" fn popup_proc(h:HWND,msg:u32,wp:WPARAM,lp:LPARAM)->LRESULT {
-    use windows::Win32::Graphics::Gdi::*;
-    unsafe {match msg {
-        WM_PAINT=>{let mut ps=PAINTSTRUCT::default();let dc=BeginPaint(h,&mut ps);let mut r=windows::Win32::Foundation::RECT::default();let _=GetClientRect(h,&mut r);let _=FillRect(dc,&r,GetSysColorBrush(COLOR_WINDOW));r.left+=16;r.right-=16;r.top+=12;let _=SetBkMode(dc,TRANSPARENT);let _=SetTextColor(dc,windows::Win32::Foundation::COLORREF(GetSysColor(COLOR_WINDOWTEXT)));POPUP.with(|p|{let mut text:Vec<u16>=p.borrow().2.encode_utf16().collect();let _=DrawTextW(dc,&mut text,&mut r,DT_WORDBREAK|DT_NOPREFIX);});let _=EndPaint(h,&ps);LRESULT(0)},
-        WM_LBUTTONUP=>{let url=POPUP.with(|p|p.borrow().1.clone());if let Some(url)=url {let wide:Vec<u16>=url.encode_utf16().chain(Some(0)).collect();let _=windows::Win32::UI::Shell::ShellExecuteW(None,w!("open"),PCWSTR(wide.as_ptr()),None,None,SW_SHOWNORMAL);}let _=DestroyWindow(h);LRESULT(0)},
-        WM_TIMER=>{let _=DestroyWindow(h);LRESULT(0)},
-        WM_DESTROY=>{let _=KillTimer(Some(h),1);POPUP.with(|p|{let mut p=p.borrow_mut();if p.0==h{*p=(HWND::default(),None,String::new());}});LRESULT(0)},
-        WM_MOUSEACTIVATE=>LRESULT(MA_NOACTIVATE as isize),
-        _=>DefWindowProcW(h,msg,wp,lp)
-    }}
-}
-fn reset_popup(provider:usize,message:&str,url:Option<&str>,at:Option<i64>) {
-    use windows::Win32::Foundation::RECT;
-    unsafe {
-        let old=POPUP.with(|p|p.borrow().0);if !old.is_invalid(){let _=DestroyWindow(old);}
-        let Ok(inst)=GetModuleHandleW(None) else{return;};
-        let class=w!("QuotaHub.ResetPopup");
-        let wc=WNDCLASSW{lpfnWndProc:Some(popup_proc),hInstance:inst.into(),lpszClassName:class,..Default::default()};
-        let _=RegisterClassW(&wc);
-        let mut r=RECT::default();if SystemParametersInfoW(SPI_GETWORKAREA,0,Some((&mut r as *mut RECT).cast()),SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)).is_err(){return;}
-        let date=at.and_then(|t|chrono::DateTime::from_timestamp(t,0)).map(|d|d.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default();
-        let text=format!("QuotaHub - {}\n{}\n{}",if provider==0{"OpenAI"}else{"Claude"},message,date);
-        POPUP.with(|p|{*p.borrow_mut()=(HWND::default(),url.map(str::to_owned),text);});
-        if let Ok(h)=CreateWindowExW(WS_EX_TOPMOST|WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE,class,w!("QuotaHub"),WS_POPUP|WS_BORDER,r.right-376,r.bottom-156,360,140,None,None,Some(inst.into()),None){
-            POPUP.with(|p|p.borrow_mut().0=h);let _=ShowWindow(h,SW_SHOWNOACTIVATE);SetTimer(Some(h),1,10000,None);
-        }
-    }
-}
 fn register_toasts() {
     unsafe { let _=windows::Win32::System::WinRT::RoInitialize(windows::Win32::System::WinRT::RO_INIT_MULTITHREADED); }
     use windows::Win32::System::Registry::*;
@@ -546,11 +511,22 @@ fn register_toasts() {
 fn reset_toast(provider:usize,message:&str,url:Option<&str>,at:Option<i64>)->windows::core::Result<()> {
     use windows::{core::HSTRING,Data::Xml::Dom::XmlDocument,UI::Notifications::{ToastNotification,ToastNotificationManager}};
     fn escape(s:&str)->String {s.replace('&',"&amp;").replace('<',"&lt;").replace('>',"&gt;").replace('"',"&quot;").replace('\'',"&apos;")}
-    let title=if provider==0{"QuotaHub - OpenAI"}else{"QuotaHub - Claude"};
-    let date=at.and_then(|t|chrono::DateTime::from_timestamp(t,0)).map(|d|d.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M %Z").to_string()).unwrap_or_default();
-    let source=url.map(|u|format!(r#"<action content="Original source" activationType="protocol" arguments="{}" />"#,escape(u))).unwrap_or_default();
-    let action=format!(r#"<actions>{source}<action content="Dismiss" activationType="system" arguments="dismiss" /></actions>"#);
-    let xml=format!(r#"<toast scenario="reminder"><visual><binding template="ToastGeneric"><text>{title}</text><text>{}</text><text>{date}</text></binding></visual><audio silent="true"/>{action}</toast>"#,escape(message));
+    let spanish=i18n::current()==Language::Spanish;
+    let lower=message.to_lowercase();
+    let state=if lower.contains("applied:") || lower.contains("has been reset") {if spanish{"Reinicio aplicado"}else{"Reset applied"}}
+        else if lower.contains("changed:") || lower.contains("rescheduled") {if spanish{"Horario modificado"}else{"Time changed"}}
+        else if lower.contains("reported announcement") || lower.contains("community lead") {if spanish{"Anuncio de fuente secundaria"}else{"Reported announcement"}}
+        else if at.is_some() {if spanish{"Fecha confirmada"}else{"Date confirmed"}}
+        else {if spanish{"Nuevo anuncio"}else{"New announcement"}};
+    let title=format!("{} - {state}{}",if provider==0{"Codex"}else{"Claude"},if message.starts_with("SIMULATION"){" [TEST]"}else{""});
+    let date=at.and_then(|t|chrono::DateTime::from_timestamp(t,0)).map(|d|d.with_timezone(&chrono::Local).format("%d/%m/%Y - %H:%M %Z").to_string());
+    let remaining=at.and_then(|t|t.checked_sub(chrono::Utc::now().timestamp())).filter(|s|*s>0).map(|s|format!("{} {}h {}m",if spanish{"Tiempo restante"}else{"Time remaining"},s/3600,(s%3600)/60));
+    let description=message.lines().find(|line|!line.starts_with("https://")).unwrap_or("");
+    let icon=std::env::var_os("LOCALAPPDATA").map(|p|std::path::PathBuf::from(p).join("QuotaHub").join("icons").join(if provider==0{"openai.png"}else{"claude.png"})).filter(|p|p.is_file()).map(|p|format!(r#"<image placement="appLogoOverride" src="file:///{}" />"#,escape(&p.to_string_lossy().replace('\\',"/").replace(' ',"%20")))).unwrap_or_default();
+    let source=url.map(|u|format!(r#"<action content="{}" activationType="protocol" arguments="{}" />"#,if spanish{"Ver anuncio"}else{"View source"},escape(u))).unwrap_or_default();
+    let action=format!(r#"<actions>{source}<action content="{}" activationType="system" arguments="dismiss" /></actions>"#,if spanish{"Descartar"}else{"Dismiss"});
+    let detail=date.unwrap_or_else(||description.to_string());
+    let xml=format!(r#"<toast scenario="reminder"><visual><binding template="ToastGeneric">{icon}<text>{}</text><text>{}</text><text>{}</text></binding></visual><audio silent="true"/>{action}</toast>"#,escape(&title),escape(&detail),escape(&remaining.unwrap_or_default()));
     let doc=XmlDocument::new()?; doc.LoadXml(&HSTRING::from(xml))?;
     let toast=ToastNotification::CreateToastNotification(&doc)?;
     ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from("QuotaHub.ResetAlerts"))?.Show(&toast)
@@ -733,5 +709,21 @@ pub fn run() {
         let pending = APP.with(|a| a.borrow_mut().take().and_then(|mut a| a.pending.take()));
         if let Some(rx) = pending { let _ = rx.recv_timeout(Duration::from_secs(65)); }
         let _ = CloseHandle(mutex);
+    }
+}
+
+#[cfg(test)] mod toast_visual_tests {
+    use super::*;
+    #[test]
+    #[ignore = "Displays native Windows test notifications"]
+    fn visual_states() {
+        unsafe {let _=windows::Win32::System::WinRT::RoInitialize(windows::Win32::System::WinRT::RO_INIT_MULTITHREADED);}
+        let at=chrono::Utc::now().timestamp()+19800;
+        for provider in 0..2 {
+            for (state,date) in [("SIMULATION new announcement",None),("SIMULATION date confirmed",Some(at)),("SIMULATION rescheduled",Some(at+3600)),("SIMULATION reported announcement",None),("SIMULATION applied:",None)] {
+                reset_toast(provider,state,Some(if provider==0{"https://openai.com/"}else{"https://www.anthropic.com/"}),date).unwrap();
+                std::thread::sleep(std::time::Duration::from_secs(2));
+            }
+        }
     }
 }
