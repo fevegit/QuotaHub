@@ -8,6 +8,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 from classifier import classify, event_key
 from mirror import TOPIC, candidates
+import sysnote
 
 def entries(data):
     root = ET.fromstring(data)
@@ -136,6 +137,17 @@ def main():
                 process(feed["provider"], data, db, send)
             except Exception as error:
                 print("Feed failed:", type(error).__name__, flush=True)
+        if time.monotonic() >= next_due.get('sysnote', 0):
+            next_due['sysnote'] = time.monotonic() + 300
+            try:
+                for kind, title, url in sysnote.discover(sysnote.fetch(sysnote.FEED)):
+                    key = 'mirror:' + url
+                    if not db.execute('SELECT 1 FROM sent WHERE id=?', (key,)).fetchone():
+                        send('openai', kind, title, url)
+                        db.execute('INSERT OR IGNORE INTO sent VALUES (?)', (key,))
+                        db.commit()
+            except Exception as error:
+                print('Sysnote failed:', type(error).__name__, flush=True)
         time.sleep(60)
 
 if __name__ == "__main__":
