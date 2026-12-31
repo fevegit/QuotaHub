@@ -9,11 +9,13 @@ pub struct Config {
     pub reminders: bool,
     pub public_feed: bool,
     pub sounds: [Option<String>;2],
+    pub volumes: [Option<u8>;2],
     pub topics: [Option<String>;2],
     pub heartbeat_topic: Option<String>,
     pub disabled: [bool;2],
 }
 impl Config {
+    pub fn volume(&self,i:usize)->u8 {self.volumes[i].unwrap_or(65).min(100)}
     pub fn load()->Self { root().and_then(|p|read_json(&p.join("reset-alerts.json"))).unwrap_or_default() }
     pub fn save(&self)->std::io::Result<()> {
         write_json(&root().ok_or(std::io::ErrorKind::NotFound)?.join("reset-alerts.json"),self)
@@ -194,5 +196,44 @@ pub fn history_page(delta:i32) {
    assert!(Entry{message:text.into(),..Default::default()}.is_test());
   }
   assert!(!Entry{message:"Codex usage limits will reset".into(),..Default::default()}.is_test());
+ }
+}
+
+/// Scale PCM16 samples in a RIFF WAV without changing system audio settings.
+pub fn scale_wav(mut wav:Vec<u8>,volume:u8)->Option<Vec<u8>> {
+    if wav.get(..4)?!=b"RIFF" || wav.get(8..12)?!=b"WAVE" {return None;}
+    let mut pos=12usize;
+    let mut format=false;
+    while pos.checked_add(8)?<=wav.len() {
+        let id=wav[pos..pos+4].to_vec();
+        let size=u32::from_le_bytes(wav[pos+4..pos+8].try_into().ok()?) as usize;
+        let start=pos+8;
+        let end=start.checked_add(size)?;
+        if end>wav.len(){return None;}
+        if id==b"fmt " {
+            if size<16 || wav[start..start+2]!=[1,0] || wav[start+14..start+16]!=[16,0] {return None;}
+            format=true;
+        }
+        if id==b"data" {
+            if !format || size%2!=0{return None;}
+            for sample in wav[start..end].chunks_exact_mut(2) {
+                let v=i16::from_le_bytes([sample[0],sample[1]]) as i32;
+                sample.copy_from_slice(&((v*volume.min(100) as i32/100) as i16).to_le_bytes());
+            }
+            return Some(wav);
+        }
+        pos=end.checked_add(size%2)?;
+    }
+    None
+}
+#[cfg(test)] mod volume_tests {
+ use super::*;
+ #[test] fn default_volume_and_scaling(){
+  assert_eq!(Config::default().volume(0),65);
+  let mut w=b"RIFF".to_vec();w.extend(38u32.to_le_bytes());w.extend(b"WAVEfmt ");w.extend(16u32.to_le_bytes());
+  w.extend([1,0,1,0,0x44,0xac,0,0,0x88,0x58,1,0,2,0,16,0]);
+  w.extend(b"data");w.extend(2u32.to_le_bytes());w.extend(10000i16.to_le_bytes());
+  let out=scale_wav(w.clone(),65).unwrap();assert_eq!(&out[out.len()-2..],&6500i16.to_le_bytes());
+  assert!(scale_wav(vec![0;12],65).is_none());
  }
 }

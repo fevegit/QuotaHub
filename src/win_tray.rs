@@ -346,10 +346,12 @@ impl App {
     fn end_notify(&mut self,hwnd:HWND){unsafe{let _=KillTimer(Some(hwnd),NOTIFY_TIMER);let _=Shell_NotifyIconW(NIM_DELETE,&data(hwnd,NOTIFY_UID));if let Some(icon)=self.notify_icon.take(){let _=DestroyIcon(icon);}}}
     fn notify(&mut self,hwnd:HWND,notices:&[Notice]){if notices.is_empty(){return;}let mut warning=false;let mut text=Vec::new();for n in notices{match *n{Notice::Low(i,v)=>{warning=true;text.push(format!("{}: {v}% {}",tr(if i==0{"5-hour limit"}else{"Weekly limit"}),tr("remaining")));},Notice::Renewed(i)=>text.push(format!("{} · {}",tr(if i==0{"5-hour limit"}else{"Weekly limit"}),tr("renewed")))}}let level=notices.iter().filter_map(|n|if let Notice::Low(_,v)=n{Some(*v)}else{None}).min().unwrap_or(100);let flags:NOTIFY_ICON_INFOTIP_FLAGS=if warning{NIIF_WARNING}else{NIIF_INFO};let Some(icon)=icons::number_icon(&level.to_string(),icons::rgb(100,180,240),level,24,self.light)else{return;};self.end_notify(hwnd);let mut d=data(hwnd,NOTIFY_UID);d.uFlags=NIF_ICON|NIF_MESSAGE|NIF_TIP|NIF_INFO;d.uCallbackMessage=WM_TRAY;d.hIcon=icon;d.dwInfoFlags=flags;icons::fill_wide(&mut d.szTip,"QuotaHub");icons::fill_wide(&mut d.szInfoTitle,&format!("QuotaHub · {}",self.settings.provider.name()));icons::fill_wide(&mut d.szInfo,&text.join("\n"));unsafe{if Shell_NotifyIconW(NIM_ADD,&d).as_bool(){self.notify_icon=Some(icon);SetTimer(Some(hwnd),NOTIFY_TIMER,60000,None);}else{let _=DestroyIcon(icon);}}}
     fn change_setting(&mut self,hwnd:HWND,cmd:u32){
-    if (200..=214).contains(&cmd) {
+    if (200..=501).contains(&cmd) {
         use quotahub::reset_alerts::Config;
         let mut cfg=Config::load();
         match cmd {
+            300..=400=>cfg.volumes[0]=Some((cmd-300)as u8),
+            401..=501=>cfg.volumes[1]=Some((cmd-401)as u8),
             208|209=>cfg.disabled[(cmd-208)as usize]=!cfg.disabled[(cmd-208)as usize],
             213|214=>{quotahub::reset_alerts::history_page(if cmd==213{1}else{-1});self.update_panel();return;},
             210..=212=>{
@@ -498,14 +500,27 @@ fn menu(hwnd: HWND) {
 
 #[link(name="winmm")]
 unsafe extern "system" { fn PlaySoundW(sound:*const u16, module:*mut std::ffi::c_void, flags:u32)->i32; }
+thread_local! { static SOUND:RefCell<Vec<u8>>=const {RefCell::new(Vec::new())}; }
 fn play_reset_sound(provider:usize) {
-    let path=quotahub::reset_alerts::Config::load().sounds[provider].clone();
-    let (sound,flags)=match path {
-        Some(path)=>(path,0x00020001),
-        None=>(if provider==0{"SystemAsterisk"}else{"SystemExclamation"}.to_string(),0x00010001)
-    };
-    let wide:Vec<u16>=sound.encode_utf16().chain(Some(0)).collect();
-    unsafe{PlaySoundW(wide.as_ptr(),std::ptr::null_mut(),flags);}
+    let cfg=quotahub::reset_alerts::Config::load();
+    let volume=cfg.volume(provider);
+    SOUND.with(|buf|{
+        let mut buf=buf.borrow_mut();
+        unsafe {PlaySoundW(std::ptr::null(),std::ptr::null_mut(),0);}
+        buf.clear();
+        if volume==0{return;}
+        if cfg.sounds[provider].is_none() {
+            let alias=if provider==0 {"SystemAsterisk"} else {"SystemExclamation"};
+            let wide:Vec<u16>=alias.encode_utf16().chain(Some(0)).collect();
+            unsafe {PlaySoundW(wide.as_ptr(),std::ptr::null_mut(),0x00010001);}
+            return;
+        }
+        if let Some(wav)=cfg.sounds[provider].as_ref().and_then(|p|std::fs::read(p).ok())
+            .and_then(|w|quotahub::reset_alerts::scale_wav(w,volume)) {
+            *buf=wav;
+            unsafe {PlaySoundW(buf.as_ptr().cast(),std::ptr::null_mut(),0x0004|0x0001|0x0002);}
+        }
+    });
 }
 fn browse_reset_file(owner:HWND,json:bool)->Option<PathBuf> {
     let filter:Vec<u16>=if json{"JSON\0*.json\0\0"}else{"Wave audio\0*.wav\0\0"}.encode_utf16().collect();
