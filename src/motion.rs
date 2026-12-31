@@ -76,6 +76,10 @@ pub fn settings_page_hit(x:f32,y:f32,tab:usize)->Option<DashHit>{
  if (28.0..138.0).contains(&x)&&(18.0..52.0).contains(&y){return Some(DashHit::Back);}
  if (18.0..52.0).contains(&y){for (i,(left,_)) in SETTINGS_TABS.iter().enumerate(){if (*left..*left+120.).contains(&x){return Some(DashHit::SettingsPage(3+i));}}}
  if tab==3&&(622.0..656.0).contains(&y){if (574.0..686.0).contains(&x){return Some(DashHit::Preference(70));}if (694.0..806.0).contains(&x){return Some(DashHit::Preference(71));}}
+ if tab==6 {
+  return RESET_CONTROLS.iter().find(|c|(c.x..c.x+c.w).contains(&x)&&(c.y..c.y+34.).contains(&y)).map(|c|DashHit::Preference(c.cmd));
+ }
+ if tab==3 && (444.0..794.0).contains(&x)&&(510.0..544.0).contains(&y){return Some(DashHit::SettingsPage(6));}
  if tab==3{return CONTROLS.iter().find(|c|(c.x..c.x+c.w).contains(&x)&&(c.y..c.y+34.).contains(&y)).map(|c|DashHit::Preference(c.cmd));}
  if !(4..=5).contains(&tab){return None;}
  let base=100+(tab as u32-4)*16;
@@ -204,3 +208,14 @@ pub fn chart_pointer_changed(area:Option<ChartArea>,old:Option<(f32,f32)>,new:Op
 #[cfg(test)]mod startup_hits{use super::*;#[test]fn startup_only_in_general(){for tab in 0..6{assert_eq!(dashboard_hit(650.,430.,tab,false)==Some(DashHit::Preference(crate::startup::COMMAND)),tab==3);}}}
 
 #[cfg(test)]mod display_hits{use super::*;#[test]fn monitor_only_in_general(){for tab in 0..6{assert_eq!(dashboard_hit(700.,200.,tab,false)==Some(DashHit::Preference(crate::monitor::COMMAND)),tab==3);}}}
+
+pub const RESET_CONTROLS:&[SettingControl]=&[
+ SettingControl{cmd:200,label:"Enable alerts",x:44.,y:112.,w:170.},
+ SettingControl{cmd:201,label:"Reminders",x:226.,y:112.,w:170.},
+ SettingControl{cmd:202,label:"OpenAI sound",x:44.,y:220.,w:170.},
+ SettingControl{cmd:203,label:"Claude sound",x:226.,y:220.,w:170.},
+ SettingControl{cmd:204,label:"Test OpenAI",x:44.,y:264.,w:170.},
+ SettingControl{cmd:205,label:"Test Claude",x:226.,y:264.,w:170.},
+ SettingControl{cmd:207,label:"Public status feeds",x:444.,y:220.,w:250.},
+ SettingControl{cmd:206,label:"Import relay config",x:444.,y:112.,w:250.},
+];

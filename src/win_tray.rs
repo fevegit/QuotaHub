@@ -49,6 +49,11 @@ fn backoff_secs(provider: Provider, failures: u32) -> u64 {
 }
 
 struct App {
+    reset_config: quotahub::reset_alerts::Config,
+    reset_next: Instant,
+    reset_pending: Option<Receiver<Vec<(usize,Vec<quotahub::reset_alerts::Message>)>>>,
+    reset_seen: quotahub::reset_alerts::Seen,
+    reminder_sent: [Option<i64>;2],
     exe: Option<PathBuf>,
     pending: Option<Receiver<Result<Snapshot, String>>>,
     snapshot: Option<Snapshot>,
@@ -78,7 +83,7 @@ impl App {
     fn new(taskbar_created: u32) -> Self {
         let settings=Settings::load();
         i18n::set(settings.language);
-        Self { exe: rpc::find_codex(), pending: None, snapshot: None, history: Default::default(), settings,scope:None,history_error:false,notify_icon:None,last_success: None, panel_updated: Instant::now(),
+        Self { reset_config:quotahub::reset_alerts::Config::load(), reset_next:Instant::now(), reset_pending:None, reset_seen:quotahub::reset_alerts::Seen::load(), reminder_sent:[None;2], exe: rpc::find_codex(), pending: None, snapshot: None, history: Default::default(), settings,scope:None,history_error:false,notify_icon:None,last_success: None, panel_updated: Instant::now(),
             next: Instant::now(), failures: 0, poll_interval:base_interval(settings), sample_cadence:base_interval(settings), status: "Connecting...".into(), stale: false,
             taskbar_created, light: icons::taskbar_is_light(),
             #[cfg(feature="experimental-xaml")] bridge: crate::win_xaml::Bridge::new(), xaml_ready:false, startup:crate::win_startup::Context::new(), startup_pending:None, startup_error:false, parked:Default::default() }
@@ -141,6 +146,7 @@ impl App {
         } else { w }
     }
     fn tick(&mut self, hwnd: HWND) {
+        self.reset_tick(hwnd);
         let mut changed = false;
         if let Some(result)=self.startup_pending.as_ref().and_then(|rx|match rx.try_recv(){Ok(v)=>Some(v),Err(TryRecvError::Disconnected)=>Some(false),Err(TryRecvError::Empty)=>None}){self.startup_pending=None;self.startup_error=!result;changed=true;}
         let result = self.pending.as_ref().and_then(|rx| match rx.try_recv() {
@@ -167,7 +173,7 @@ impl App {
         }
         let now=Instant::now();
         let unix=chrono::Utc::now().timestamp();
-        let near_reset=self.snapshot.as_ref().is_some_and(|s|[s.five_hour.as_ref(),s.weekly.as_ref()].into_iter().flatten().any(|w|w.reset_at_unix.is_some_and(|r|r.saturating_sub(unix)<=300)));
+        let near_reset=self.snapshot.as_ref().is_some_and(|s|[s.five_hour.as_ref(),s.weekly.as_ref()].into_iter().flatten().any(|w|w.reset_at_unix.is_some_and(|r|(0..=300).contains(&r.saturating_sub(unix)))));
         let target=quotahub::polling::interval(base_interval(self.settings),self.settings.adaptive_refresh,
             if self.settings.adaptive_refresh{idle_ms()}else{None},crate::win_panel::is_open(),near_reset);
         if target!=self.poll_interval {
@@ -252,9 +258,101 @@ impl App {
         crate::win_panel::update(self.snapshot.clone(), self.status.clone(), self.stale, self.pending.is_some(), self.xaml_ready, self.history.shared_points(),self.settings,self.scope.is_some(),self.history_error,self.startup.view(self.startup_pending.is_some(),self.startup_error));
     }
 
+    fn reset_tick(&mut self, hwnd:HWND) {
+        use quotahub::reset_alerts::{messages,valid_topic};
+
+        if let Some(result)=self.reset_pending.as_ref().and_then(|r| match r.try_recv() {
+            Ok(v)=>Some(v),Err(TryRecvError::Disconnected)=>Some(Vec::new()),Err(TryRecvError::Empty)=>None
+        }) {
+            self.reset_pending=None;
+            for (provider, batch) in result {
+                for message in self.reset_seen.accept(provider,batch) {
+                    if self.reset_config.enabled {
+                        self.reset_balloon(hwnd,provider,message.message.as_deref().unwrap_or("Reset announcement"));
+                    }
+                }
+                self.reset_seen.save();
+            }
+        }
+        if self.reset_config.reminders {
+            if let Some(s)=self.snapshot.as_ref() {
+                let now=chrono::Utc::now().timestamp();
+                let times=[s.five_hour.as_ref().and_then(|w|w.reset_at_unix),s.weekly.as_ref().and_then(|w|w.reset_at_unix)];
+                for (i,reset) in times.into_iter().enumerate() {
+                    if let Some(t)=reset.filter(|t|(1..=60).contains(&t.saturating_sub(now))) {
+                        if self.reminder_sent[i]!=Some(t) {
+                            self.reminder_sent[i]=Some(t);
+                            let provider=if self.settings.provider==Provider::Codex{0}else{1};
+                            self.reset_balloon(hwnd,provider,if i==0{"5-hour limit resets in less than a minute"}else{"Weekly limit resets in less than a minute"});
+                        }
+                    }
+                }
+            }
+        }
+        if !self.reset_config.enabled || self.reset_pending.is_some() || Instant::now()<self.reset_next {return;}
+        self.reset_next=Instant::now()+Duration::from_secs(300);
+        let cfg=self.reset_config.clone();
+        let (tx,rx)=mpsc::channel();
+        self.reset_pending=Some(rx);
+        std::thread::spawn(move||{
+            let mut batches=Vec::new();
+            if cfg.public_feed {
+                for i in 0..2 {
+                    if let Ok(data)=quotahub::update::public_status(i) {
+                        batches.push((i,quotahub::reset_alerts::status_messages(&data,i)));
+                    }
+                }
+            }
+            for (i,topic) in cfg.topics.iter().enumerate() {
+                if let Some(topic)=topic.as_deref().filter(|s|valid_topic(s)) {
+                    let url=format!("https://ntfy.sh/{topic}/json?poll=1&since=all");
+                    if let Ok(data)=quotahub::update::reset_feed_get(&url) {batches.push((i,messages(&data)));}
+                }
+            }
+            let mut merged=[Vec::new(),Vec::new()];
+            for (provider,mut messages) in batches {
+                for message in &mut messages {
+                    if !message.id.starts_with("status:") {message.id=format!("ntfy:{}",message.id);}
+                }
+                merged[provider].extend(messages);
+            }
+            let _=tx.send(merged.into_iter().enumerate().map(|(i,m)|(i,m)).collect());
+        });
+    }
+    fn reset_balloon(&mut self,hwnd:HWND,provider:usize,message:&str) {
+        play_reset_sound(provider);
+        let Some(icon)=icons::number_icon("!",icons::rgb(100,180,240),100,24,self.light)else{return;};
+        self.end_notify(hwnd);
+        let mut d=data(hwnd,NOTIFY_UID);
+        d.uFlags=NIF_ICON|NIF_MESSAGE|NIF_TIP|NIF_INFO;d.uCallbackMessage=WM_TRAY;d.hIcon=icon;d.dwInfoFlags=NIIF_INFO;
+        icons::fill_wide(&mut d.szTip,"QuotaHub");
+        icons::fill_wide(&mut d.szInfoTitle,if provider==0{"QuotaHub · OpenAI"}else{"QuotaHub · Claude"});
+        icons::fill_wide(&mut d.szInfo,message);
+        unsafe{if Shell_NotifyIconW(NIM_ADD,&d).as_bool(){self.notify_icon=Some(icon);SetTimer(Some(hwnd),NOTIFY_TIMER,60000,None);}else{let _=DestroyIcon(icon);}}
+    }
     fn end_notify(&mut self,hwnd:HWND){unsafe{let _=KillTimer(Some(hwnd),NOTIFY_TIMER);let _=Shell_NotifyIconW(NIM_DELETE,&data(hwnd,NOTIFY_UID));if let Some(icon)=self.notify_icon.take(){let _=DestroyIcon(icon);}}}
     fn notify(&mut self,hwnd:HWND,notices:&[Notice]){if notices.is_empty(){return;}let mut warning=false;let mut text=Vec::new();for n in notices{match *n{Notice::Low(i,v)=>{warning=true;text.push(format!("{}: {v}% {}",tr(if i==0{"5-hour limit"}else{"Weekly limit"}),tr("remaining")));},Notice::Renewed(i)=>text.push(format!("{} · {}",tr(if i==0{"5-hour limit"}else{"Weekly limit"}),tr("renewed")))}}let level=notices.iter().filter_map(|n|if let Notice::Low(_,v)=n{Some(*v)}else{None}).min().unwrap_or(100);let flags:NOTIFY_ICON_INFOTIP_FLAGS=if warning{NIIF_WARNING}else{NIIF_INFO};let Some(icon)=icons::number_icon(&level.to_string(),icons::rgb(100,180,240),level,24,self.light)else{return;};self.end_notify(hwnd);let mut d=data(hwnd,NOTIFY_UID);d.uFlags=NIF_ICON|NIF_MESSAGE|NIF_TIP|NIF_INFO;d.uCallbackMessage=WM_TRAY;d.hIcon=icon;d.dwInfoFlags=flags;icons::fill_wide(&mut d.szTip,"QuotaHub");icons::fill_wide(&mut d.szInfoTitle,&format!("QuotaHub · {}",self.settings.provider.name()));icons::fill_wide(&mut d.szInfo,&text.join("\n"));unsafe{if Shell_NotifyIconW(NIM_ADD,&d).as_bool(){self.notify_icon=Some(icon);SetTimer(Some(hwnd),NOTIFY_TIMER,60000,None);}else{let _=DestroyIcon(icon);}}}
-    fn change_setting(&mut self,hwnd:HWND,cmd:u32){if cmd==quotahub::monitor::COMMAND{if let Some(next)=crate::win_monitor::next(self.settings.dashboard_display){self.settings.dashboard_display=next;if self.settings.save().is_err(){self.history_error=true;}self.update_panel();}return;}if cmd==quotahub::startup::COMMAND{let Some(desired)=self.startup.view(self.startup_pending.is_some(),false).desired()else{return;};let context=self.startup.clone();let (tx,rx)=mpsc::channel();self.startup_pending=Some(rx);self.startup_error=false;std::thread::spawn(move||{let _=tx.send(context.set(desired));});self.update_panel();return;}match cmd{80|81=>self.switch_provider(if cmd==80{Provider::Codex}else{Provider::Claude}),70|71=>{self.settings.language=if cmd==70{Language::English}else{Language::Spanish};i18n::set(self.settings.language);crate::win_panel::hide_hover(hwnd);},10=>self.settings.show_used=!self.settings.show_used,11=>{self.settings.hover=!self.settings.hover;if !self.settings.hover{crate::win_panel::hide_hover(hwnd);}},12=>{self.settings.keep_history=!self.settings.keep_history;if self.settings.keep_history{if let Some(scope)=self.scope.as_deref(){self.history_error=self.history.save(scope).is_err();}}},13=>self.settings.alerts=!self.settings.alerts,14=>self.settings.reset_alerts=!self.settings.reset_alerts,15=>{self.settings.animations=!self.settings.animations;crate::win_panel::hide_hover(hwnd);},20..=23=>{self.settings.interval_secs=[30,60,120,300][(cmd-20)as usize];},24=>{self.settings.adaptive_refresh=!self.settings.adaptive_refresh;},25..=27=>self.settings.threshold=[5,10,25][(cmd-25)as usize],30=>{self.history=Default::default();self.history_error=quotahub::history::History::clear_saved().is_err();},40=>self.settings.layout.set_grouped(false),41=>self.settings.layout.set_grouped(true),42=>self.settings.layout.set_individual(),43=>self.settings.layout.icons=!self.settings.layout.icons,44=>self.settings.layout.reverse=!self.settings.layout.reverse,45=>self.settings.layout.unlocked=!self.settings.layout.unlocked,52=>self.settings.layout.toggle_central_position(),46=>self.settings.layout.reset_position(),47=>{self.settings.layout.central_position=false;self.settings.layout.after_batteryhub();},53=>self.settings.layout.after_tray_chevron(),48=>self.settings.layout.icons=true,49=>self.settings.layout.icons=false,50=>self.settings.show_used=false,51=>self.settings.show_used=true,100..=131=>{if !self.settings.counter_command(cmd){return;}},_=>return}if (40..=53).contains(&cmd)||(100..=131).contains(&cmd){crate::win_panel::hide_hover(hwnd);#[cfg(feature="experimental-xaml")] {self.bridge.set_hover(None);}}if self.settings.save().is_err(){self.history_error=true;}self.sync_icons(hwnd);self.tick(hwnd);self.update_panel();}
+    fn change_setting(&mut self,hwnd:HWND,cmd:u32){
+    if (200..=207).contains(&cmd) {
+        use quotahub::reset_alerts::Config;
+        let mut cfg=Config::load();
+        match cmd {
+            207=>cfg.public_feed=!cfg.public_feed,
+            200=>cfg.enabled=!cfg.enabled,
+            201=>cfg.reminders=!cfg.reminders,
+            202|203=>{if let Some(path)=browse_reset_file(hwnd,false){cfg.sounds[(cmd-202)as usize]=Some(path.to_string_lossy().into_owned());}},
+            204|205=>{self.reset_balloon(hwnd,(cmd-204)as usize,"QuotaHub test");return;},
+            206=>{if let Some(path)=browse_reset_file(hwnd,true){
+                if let Some(import)=quotahub::settings::read_json::<Config>(&path) {
+                    if import.topics.iter().flatten().all(|s|quotahub::reset_alerts::valid_topic(s)) && import.topics.iter().any(Option::is_some) {cfg.topics=import.topics;}
+                    else {unsafe{let _=MessageBoxW(Some(hwnd),w!("Invalid relay topics"),w!("QuotaHub"),MB_OK|MB_ICONERROR);}}
+                }
+            }},
+            _=>{}
+        }
+        if cfg.save().is_err(){unsafe{let _=MessageBoxW(Some(hwnd),w!("Could not save reset settings"),w!("QuotaHub"),MB_OK|MB_ICONERROR);}}
+        self.reset_config=cfg;self.reset_next=Instant::now();self.update_panel();return;
+    }if cmd==quotahub::monitor::COMMAND{if let Some(next)=crate::win_monitor::next(self.settings.dashboard_display){self.settings.dashboard_display=next;if self.settings.save().is_err(){self.history_error=true;}self.update_panel();}return;}if cmd==quotahub::startup::COMMAND{let Some(desired)=self.startup.view(self.startup_pending.is_some(),false).desired()else{return;};let context=self.startup.clone();let (tx,rx)=mpsc::channel();self.startup_pending=Some(rx);self.startup_error=false;std::thread::spawn(move||{let _=tx.send(context.set(desired));});self.update_panel();return;}match cmd{80|81=>self.switch_provider(if cmd==80{Provider::Codex}else{Provider::Claude}),70|71=>{self.settings.language=if cmd==70{Language::English}else{Language::Spanish};i18n::set(self.settings.language);crate::win_panel::hide_hover(hwnd);},10=>self.settings.show_used=!self.settings.show_used,11=>{self.settings.hover=!self.settings.hover;if !self.settings.hover{crate::win_panel::hide_hover(hwnd);}},12=>{self.settings.keep_history=!self.settings.keep_history;if self.settings.keep_history{if let Some(scope)=self.scope.as_deref(){self.history_error=self.history.save(scope).is_err();}}},13=>self.settings.alerts=!self.settings.alerts,14=>self.settings.reset_alerts=!self.settings.reset_alerts,15=>{self.settings.animations=!self.settings.animations;crate::win_panel::hide_hover(hwnd);},20..=23=>{self.settings.interval_secs=[30,60,120,300][(cmd-20)as usize];},24=>{self.settings.adaptive_refresh=!self.settings.adaptive_refresh;},25..=27=>self.settings.threshold=[5,10,25][(cmd-25)as usize],30=>{self.history=Default::default();self.history_error=quotahub::history::History::clear_saved().is_err();},40=>self.settings.layout.set_grouped(false),41=>self.settings.layout.set_grouped(true),42=>self.settings.layout.set_individual(),43=>self.settings.layout.icons=!self.settings.layout.icons,44=>self.settings.layout.reverse=!self.settings.layout.reverse,45=>self.settings.layout.unlocked=!self.settings.layout.unlocked,52=>self.settings.layout.toggle_central_position(),46=>self.settings.layout.reset_position(),47=>{self.settings.layout.central_position=false;self.settings.layout.after_batteryhub();},53=>self.settings.layout.after_tray_chevron(),48=>self.settings.layout.icons=true,49=>self.settings.layout.icons=false,50=>self.settings.show_used=false,51=>self.settings.show_used=true,100..=131=>{if !self.settings.counter_command(cmd){return;}},_=>return}if (40..=53).contains(&cmd)||(100..=131).contains(&cmd){crate::win_panel::hide_hover(hwnd);#[cfg(feature="experimental-xaml")] {self.bridge.set_hover(None);}}if self.settings.save().is_err(){self.history_error=true;}self.sync_icons(hwnd);self.tick(hwnd);self.update_panel();}
 }
 // Only the elapsed time since session input is read, never keys or mouse contents.
 fn idle_ms()->Option<u32>{
@@ -375,6 +473,27 @@ fn menu(hwnd: HWND) {
     }
 }
 
+#[link(name="winmm")]
+unsafe extern "system" { fn PlaySoundW(sound:*const u16, module:*mut std::ffi::c_void, flags:u32)->i32; }
+fn play_reset_sound(provider:usize) {
+    let path=quotahub::reset_alerts::Config::load().sounds[provider].clone();
+    let (sound,flags)=match path {
+        Some(path)=>(path,0x00020001),
+        None=>(if provider==0{"SystemAsterisk"}else{"SystemExclamation"}.to_string(),0x00010001)
+    };
+    let wide:Vec<u16>=sound.encode_utf16().chain(Some(0)).collect();
+    unsafe{PlaySoundW(wide.as_ptr(),std::ptr::null_mut(),flags);}
+}
+fn browse_reset_file(owner:HWND,json:bool)->Option<PathBuf> {
+    let filter:Vec<u16>=if json{"JSON\0*.json\0\0"}else{"Wave audio\0*.wav\0\0"}.encode_utf16().collect();
+    let mut file=vec![0u16;32768];
+    let mut ofn=OPENFILENAMEW{lStructSize:std::mem::size_of::<OPENFILENAMEW>()as u32,hwndOwner:owner,
+        lpstrFilter:PCWSTR(filter.as_ptr()),lpstrFile:windows::core::PWSTR(file.as_mut_ptr()),nMaxFile:file.len()as u32,
+        Flags:OFN_FILEMUSTEXIST|OFN_PATHMUSTEXIST,..Default::default()};
+    if !unsafe{GetOpenFileNameW(&mut ofn)}.as_bool(){return None;}
+    let end=file.iter().position(|c|*c==0).unwrap_or(file.len());
+    Some(PathBuf::from(String::from_utf16_lossy(&file[..end])))
+}
 fn browse_update_manifest(owner: HWND) -> Option<PathBuf> {
     let filter: Vec<u16> = "QuotaHub signed update manifest\0*.manifest\0All files\0*.*\0\0".encode_utf16().collect();
     let title = windows::core::HSTRING::from("Select a signed QuotaHub update manifest");

@@ -28,3 +28,4 @@ pub mod startup;
 pub mod monitor;
 
 pub mod update;
+pub mod reset_alerts;

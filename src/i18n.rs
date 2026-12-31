@@ -4,6 +4,18 @@ use std::cell::Cell;
 #[derive(Clone,Copy,Debug,Default,PartialEq,Eq,Serialize,Deserialize)]
 pub enum Language { #[default] English, Spanish }
 impl Language { pub fn tr<'a>(self,s:&'a str)->&'a str { if self==Self::English {return s;} match s {
+    "Reset Alerts" => "Alertas de reinicio",
+    "Enable alerts" => "Activar alertas",
+    "Reminders" => "Recordatorios",
+    "OpenAI sound" => "Sonido OpenAI",
+    "Claude sound" => "Sonido Claude",
+    "Test OpenAI" => "Probar OpenAI",
+    "Test Claude" => "Probar Claude",
+    "Import relay config" => "Importar configuración",
+    "Public status feeds" => "Fuentes públicas",
+    "Private relay" => "Canal privado",
+    "Select WAV files for each provider." => "Selecciona un WAV por proveedor.",
+    "Import a private JSON configuration." => "Importa una configuración JSON privada.",
     "Dashboard..." => "Panel...",
     "Dashboard" => "Panel",
     "Dashboard monitor" => "Monitor del panel",

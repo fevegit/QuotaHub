@@ -288,7 +288,7 @@ dependencies = [
 
 [[package]]
 name = "quotahub"
-version = "0.44.0"
+version = "0.45.0"
 dependencies = [
  "cc",
  "chrono",

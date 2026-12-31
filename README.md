@@ -79,3 +79,5 @@ This is a personal project maintained in spare time, with AI-assisted developmen
 ## Credits and license
 
 QuotaHub reuses and adapts BatteryHub native rendering and taskbar components by ferloom and contributors, building on the original C++ BatteryHub by krisgfx9 and contributors. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and [LICENSE](LICENSE). OpenAI Codex assisted development; suggestions were reviewed and adapted.
+
+Reset Alerts setup and limitations are documented in [docs/RESET-ALERTS.md](docs/RESET-ALERTS.md).

@@ -31,7 +31,8 @@ impl State{fn navigate(&mut self,h:HWND,index:usize,tab:usize,range:usize){
 thread_local!{static STATE:RefCell<State>=RefCell::new(State::default());static DASH_DIRTY:Cell<bool>=const{Cell::new(true)};static EXPORTING:Cell<bool>=const{Cell::new(false)};}
 fn now()->i64{chrono::Utc::now().timestamp()}
 fn clock(t:i64,fmt:&str)->String{use chrono::{Local,TimeZone};Local.timestamp_opt(t,0).single().map(|v|v.format(if fmt=="%d %b, %H:%M:%S" && current()==Language::Spanish {"%d/%m, %H:%M:%S"}else if fmt=="%d %b" && current()==Language::Spanish {"%d/%m"}else{fmt}).to_string()).unwrap_or_else(||"Unavailable".into())}
-fn remain(reset:Option<i64>)->String{let Some(r)=reset else{return "Unavailable".into()};let m=(r.saturating_sub(now()).max(0)+59)/60;if m==0{return "Reset due".into()}if m>=1440{format!("{}d {}h {}m",m/1440,m%1440/60,m%60)}else{format!("{}h {}m",m/60,m%60)}}
+fn remain(reset:Option<i64>)->String{remain_at(reset,now())}
+fn remain_at(reset:Option<i64>,now:i64)->String{let Some(r)=reset else{return "Unavailable".into()};let m=(r.saturating_sub(now).max(0)+59)/60;if m==0{return "Reset due".into()}if m>=1440{format!("{}d {}h {}m",m/1440,m%1440/60,m%60)}else{format!("{}h {}m",m/60,m%60)}}
 impl Data{fn window(&self,i:usize)->Option<&Window>{if self.stale&&self.settings.provider!=quotahub::provider::Provider::Claude{return None}let s=self.snapshot.as_ref()?;let w=if i==0{s.five_hour.as_ref()}else{s.weekly.as_ref()};if self.settings.provider==quotahub::provider::Provider::Claude{quotahub::claude::current_window(w,chrono::Utc::now().timestamp())}else{w}}fn history_label(&self)->&str{if self.history_error{"Local storage error"}else if !self.identified{"Identity unavailable"}else if self.settings.keep_history{"Local history · 7 days"}else{"Session only"}}fn plan(&self)->String{let s=self.snapshot.as_ref().and_then(|v|v.plan.as_deref()).unwrap_or("unknown");let brand=if self.settings.provider==quotahub::provider::Provider::Claude{"Claude"}else{"ChatGPT"};let mut ch=s.chars();match ch.next(){Some(c)=>format!("{brand} {}{}",c.to_uppercase(),ch.as_str()),None=>brand.into()}}fn state(&self)->&str{if self.stale{"Data stale"}else if self.busy{"Refreshing…"}else if self.status=="Connected"{"Connected"}else if self.snapshot.is_some(){"Last known reading"}else{"Not connected"}}}
 fn forecast_label(d:&Data,i:usize,end:i64)->(String,String){
  let estimate=d.window(i).filter(|_|d.state()=="Connected").map(|w|forecast::estimate(&d.points,i,end,w.remaining_percent,w.reset_at_unix)).unwrap_or(forecast::Estimate::Insufficient);
@@ -136,10 +137,21 @@ fn control_enabled(hit:motion::DashHit,d:&Data)->bool{match hit{motion::DashHit:
 fn settings_page(c:&mut Draw,d:&Data,tab:usize){let t=c.t;let a=d.settings;let l=a.layout;
  c.button("‹  Dashboard",28.,18.,110.,34.,false,true);c.tx("Settings",155.,18.,255.,34.,24.,600,t.text);
  for (j,(x,label)) in motion::SETTINGS_TABS.iter().enumerate(){c.button(label,*x,18.,120.,34.,tab==3+j,true);}
+ if tab==6 {
+  let cfg=quotahub::reset_alerts::Config::load();
+  c.card(28.,68.,393.,300.);c.card(428.,68.,384.,300.);
+  c.tx("Reset Alerts",44.,78.,350.,28.,18.,600,t.text);
+  c.tx("Private relay",444.,78.,350.,28.,18.,600,t.text);
+  for b in motion::RESET_CONTROLS {c.button(b.label,b.x,b.y,b.w,34.,match b.cmd{200=>cfg.enabled,201=>cfg.reminders,207=>cfg.public_feed,_=>false},true);}
+  c.tx("Select WAV files for each provider.",44.,175.,350.,24.,13.,400,t.dim);
+  c.tx("Import a private JSON configuration.",444.,160.,350.,24.,13.,400,t.dim);
+  return;
+ }
  if tab>=4{counter_settings_page(c,d,tab-4);return;}
  c.card(28.,68.,393.,532.);c.card(428.,68.,384.,532.);
  for (x,y,label) in [(44.,82.,"Layout"),(44.,160.,"Default counter style"),(44.,238.,"Default percentage"),(44.,316.,"Arrangement"),(44.,394.,"Hover"),(44.,472.,"Position"),(444.,82.,"Refresh interval"),(444.,160.,"Local history"),(626.,160.,"Dashboard monitor"),(444.,238.,"Notifications"),(444.,316.,"Default low quota threshold")]{c.tx(label,x,y,350.,24.,14.,600,t.text);}
  for b in motion::CONTROLS{let active=match b.cmd{40=>!l.individual&&!l.vertical,41=>l.stacked(),42=>l.individual,48=>l.icons,49=>!l.icons,50=>!a.show_used,51=>a.show_used,44=>l.reverse,45=>!l.unlocked,11=>a.hover,15=>a.animations,12=>a.keep_history,13=>a.alerts,14=>a.reset_alerts,24=>a.adaptive_refresh,quotahub::startup::COMMAND=>d.startup.registered==Some(true),20..=23=>a.interval_secs==[30,60,120,300][(b.cmd-20)as usize],25..=27=>a.threshold==[5,10,25][(b.cmd-25)as usize],_=>false};if b.cmd==quotahub::monitor::COMMAND{let label=if a.dashboard_display==0{tr("Follow cursor").to_string()}else{format!("DISPLAY{}",a.dashboard_display)};c.button(&label,b.x,b.y,b.w,34.,a.dashboard_display!=0,true);}else{c.button(b.label,b.x,b.y,b.w,34.,active,control_enabled(motion::DashHit::Preference(b.cmd),d));}}
+ c.button("Reset Alerts",444.,510.,350.,34.,false,true);
  c.tx(d.startup.message(),44.,557.,350.,22.,12.,400,if d.startup.error{t.red}else{t.dim});
  c.tx("Windows can disable startup apps.",44.,578.,350.,18.,12.,400,t.dim);
  c.tx("Slow to 5 min when idle for 5 min.",444.,454.,350.,20.,12.,400,t.dim);
@@ -323,4 +335,15 @@ fn export_dialog(h: HWND) {
         Ok(())=>message("History exported successfully.",MB_ICONINFORMATION),
         Err(_)=>message("Could not write the CSV file.",MB_ICONWARNING),
     }
+}
+
+#[cfg(test)] mod reset_countdown_tests {
+ use super::remain_at;
+ #[test] fn countdown_boundaries(){
+  assert_eq!(remain_at(None,100),"Unavailable");
+  assert_eq!(remain_at(Some(100),100),"Reset due");
+  assert_eq!(remain_at(Some(99),100),"Reset due");
+  assert_eq!(remain_at(Some(101),100),"0h 1m");
+  assert_eq!(remain_at(Some(3700),100),"1h 0m");
+ }
 }

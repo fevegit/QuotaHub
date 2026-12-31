@@ -885,6 +885,25 @@ pub fn http_get(url: &str) -> Result<Vec<u8>, String> {
             "Remote updates are disabled until the official repository is configured.".into(),
         );
     }
+    fetch_https(url, false)
+}
+
+/// Poll only the public ntfy relay. Redirects are disabled for bearer topic URLs.
+pub fn reset_feed_get(url: &str) -> Result<Vec<u8>, String> {
+    if !url.starts_with("https://ntfy.sh/") { return Err("Invalid relay".into()); }
+    fetch_https(url, true)
+}
+
+pub fn public_status(provider:usize)->Result<Vec<u8>,String> {
+    let url=match provider {
+        0=>"https://status.openai.com/api/v2/incidents.json",
+        1=>"https://status.claude.com/api/v2/incidents.json",
+        _=>return Err("Unknown provider".into())
+    };
+    fetch_https(url,true)
+}
+
+fn fetch_https(url: &str, relay: bool) -> Result<Vec<u8>, String> {
     let rest = url
         .strip_prefix("https://")
         .ok_or("only https URLs are used")?;
@@ -892,7 +911,7 @@ pub fn http_get(url: &str) -> Result<Vec<u8>, String> {
         .split_once('/')
         .map(|(h, p)| (h, format!("/{p}")))
         .unwrap_or((rest, "/".into()));
-    if !trusted_host(host) {
+    if !(if relay { matches!(host,"ntfy.sh"|"status.openai.com"|"status.claude.com") } else { trusted_host(host) }) {
         return Err(format!("{host} is not one of GitHub's hosts"));
     }
     unsafe {
@@ -914,6 +933,10 @@ pub fn http_get(url: &str) -> Result<Vec<u8>, String> {
             WINHTTP_OPTION_REDIRECT_POLICY,
             Some(&policy.to_le_bytes()),
         );
+        if relay {
+            let policy = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
+            let _ = WinHttpSetOption(Some(session.0), WINHTTP_OPTION_REDIRECT_POLICY, Some(&policy.to_le_bytes()));
+        }
         let connect = Handle(WinHttpConnect(session.0, &HSTRING::from(host), 443, 0));
         if connect.0.is_null() {
             return Err(format!("cannot reach {host}"));
@@ -954,7 +977,7 @@ pub fn http_get(url: &str) -> Result<Vec<u8>, String> {
             let ok = final_url
                 .strip_prefix("https://")
                 .and_then(|r| r.split(['/', ':']).next())
-                .is_some_and(trusted_host);
+                .is_some_and(|h| if relay { matches!(h,"ntfy.sh"|"status.openai.com"|"status.claude.com") } else { trusted_host(h) });
             if !ok {
                 return Err(format!(
                     "the download was redirected to an unexpected address ({final_url})"
@@ -980,7 +1003,8 @@ pub fn http_get(url: &str) -> Result<Vec<u8>, String> {
             });
         }
         let mut body = Vec::new();
-        let mut buf = vec![0u8; 64 * 1024];
+        let limit = if relay { 8 * 1024 * 1024 } else { MAX_BODY };
+        let mut buf = vec![0u8; if relay { 16 * 1024 } else { 64 * 1024 }];
         loop {
             let mut read = 0u32;
             WinHttpReadData(
@@ -993,7 +1017,7 @@ pub fn http_get(url: &str) -> Result<Vec<u8>, String> {
             if read == 0 {
                 break;
             }
-            if body.len() + read as usize > MAX_BODY {
+            if body.len() + read as usize > limit {
                 return Err("the download is far larger than expected - stopped".into());
             }
             body.extend_from_slice(&buf[..read as usize]);

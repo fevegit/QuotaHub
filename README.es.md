@@ -73,3 +73,5 @@ Es un proyecto personal con tiempo de mantenimiento limitado. Se aceptan informe
 ## Créditos y licencia
 
 QuotaHub reutiliza y adapta el renderizado y la integración nativa de BatteryHub de ferloom y sus colaboradores, basados en el BatteryHub original en C++ de krisgfx9 y sus colaboradores. OpenAI Codex ayudó en el desarrollo; las sugerencias se revisaron y adaptaron. Consulta [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) y [LICENSE](LICENSE).
+
+Consulta la [guía de Reset Alerts](docs/RESET-ALERTS.md) para configurar alertas y conocer sus límites.

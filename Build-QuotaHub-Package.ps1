@@ -3,7 +3,7 @@
 param([string]$OutputDirectory, [string]$InnoCompiler, [switch]$NativePreview, [string]$PdbPath)
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
-$version = '0.44.0'
+$version = '0.45.0'
 $sourceCommit = (git -C $root rev-parse HEAD).Trim()
 if ($LASTEXITCODE -ne 0) { throw 'Could not identify source commit.' }
 $target = 'x86_64-pc-windows-msvc'
@@ -29,7 +29,9 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Rust tests failed.' }
     cargo build --release --bins --locked --target $target @features
     if ($LASTEXITCODE -ne 0) { throw 'Release build failed.' }
-    $bin = Join-Path $root "target\$target\release"
+    $metadata = cargo metadata --offline --no-deps --format-version 1 | ConvertFrom-Json
+    if ($LASTEXITCODE -ne 0) { throw 'Cargo metadata failed.' }
+    $bin = Join-Path $metadata.target_directory "$target\release"
     $payload = Join-Path $out 'QuotaHub'
     $scripts = Join-Path $payload 'scripts'
     New-Item -ItemType Directory -Path $scripts -Force | Out-Null
@@ -82,6 +84,12 @@ New-Item -ItemType Directory -Path $resPayload -Force | Out-Null
         Copy-Item -LiteralPath (Join-Path $root $name) -Destination $source -Recurse
     }
     Add-Type -AssemblyName System.IO.Compression.FileSystem
+    # Copy only public relay files; never include local configuration or databases.
+    $relay = Join-Path $source 'reset-service'
+    New-Item -ItemType Directory -Path $relay | Out-Null
+    foreach ($name in @('classifier.py','service.py','config.example.json','quotahub-reset.service','README.md','rollback.sh','test_service.py','test_delivery.py')) {
+        Copy-Item -LiteralPath (Join-Path $root "reset-service/$name") -Destination $relay
+    }
     [IO.Compression.ZipFile]::CreateFromDirectory($source,(Join-Path $payload 'QuotaHub-source.zip'))
     $zip = Join-Path $out "QuotaHub-$version-windows-x64$suffix-portable.zip"
     [IO.Compression.ZipFile]::CreateFromDirectory($payload,$zip,[IO.Compression.CompressionLevel]::Optimal,$true)

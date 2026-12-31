@@ -1,0 +1,33 @@
+{
+  "database": "/var/lib/quotahub-reset/events.sqlite",
+  "interval_seconds": 300,
+  "ntfy_server": "https://ntfy.sh",
+  "ntfy_topics": {
+    "openai": "",
+    "anthropic": ""
+  },
+  "feeds": [
+    {
+      "provider": "openai",
+      "url": "https://status.openai.com/history.rss",
+      "enabled": true
+    },
+    {
+      "provider": "anthropic",
+      "url": "https://status.claude.com/history.rss",
+      "enabled": true
+    },
+    {
+      "provider": "openai",
+      "url": "https://developers.openai.com/rss.xml",
+      "enabled": true
+    },
+    {
+      "provider": "openai",
+      "kind": "discourse",
+      "url": "https://community.openai.com/c/codex/37.json",
+      "trusted_author_ids": [],
+      "enabled": false
+    }
+  ]
+}
