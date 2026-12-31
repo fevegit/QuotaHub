@@ -14,7 +14,7 @@ const EXPORT_CSV:u32=WM_APP+26;
 const DASH:PCWSTR=w!("QuotaHub.Dashboard");
 const HOVER:PCWSTR=w!("QuotaHub.HoverCard");
 #[derive(Default)] struct Data{snapshot:Option<Snapshot>,status:String,stale:bool,busy:bool,_xaml:bool,points:std::sync::Arc<Vec<Point>>,settings:Settings,identified:bool,history_error:bool,startup:quotahub::startup::View}
-#[derive(Default)] struct State{providers:[Option<Snapshot>;2],provider_points:[std::sync::Arc<Vec<Point>>;2],dash:HWND,hover:HWND,owner:HWND,data:Data,selected:usize,tab:usize,range:usize,fonts:Fonts,hover_fonts:win_card::CardFonts,target:Option<Target>,outside:Option<Instant>,fade_started:Option<Instant>,fade_out:Option<Instant>,scrub:Option<i32>,cross:Option<(usize,Instant)>,compositor:win_card::Compositor,content:Option<Rc<CardContent>>,old_content:Option<Rc<CardContent>>,cross_from:Option<POINT>,drawn:Option<POINT>,alpha:u8,fade_alpha:u8,dirty:bool,timer_ms:u32,rendered_minute:i64,rendered_light:Option<bool>,dash_mouse:Option<(f32,f32)>,dash_tracking:bool,nav:Nav,base:Option<Buffer>,overlay:Option<Buffer>,base_at:i64,base_scale:f32}
+#[derive(Default)] struct State{dash:HWND,hover:HWND,owner:HWND,data:Data,selected:usize,tab:usize,range:usize,fonts:Fonts,hover_fonts:win_card::CardFonts,target:Option<Target>,outside:Option<Instant>,fade_started:Option<Instant>,fade_out:Option<Instant>,scrub:Option<i32>,cross:Option<(usize,Instant)>,compositor:win_card::Compositor,content:Option<Rc<CardContent>>,old_content:Option<Rc<CardContent>>,cross_from:Option<POINT>,drawn:Option<POINT>,alpha:u8,fade_alpha:u8,dirty:bool,timer_ms:u32,rendered_minute:i64,rendered_light:Option<bool>,dash_mouse:Option<(f32,f32)>,dash_tracking:bool,nav:Nav,base:Option<Buffer>,overlay:Option<Buffer>,base_at:i64,base_scale:f32}
 struct Nav{underline:gui::Tween,reveal:gui::Tween,back:usize}
 impl Default for Nav{fn default()->Self{Self{underline:gui::Tween::new(36.),reveal:gui::Tween::new(1.),back:0}}}
 // Same Windows animation preference queried by BatteryHub. A failed query keeps the local default.
@@ -136,7 +136,7 @@ fn dashboard(c:&mut Draw,d:&Data,i:usize,tab:usize,range:usize,underline:f32,end
 fn control_enabled(hit:motion::DashHit,d:&Data)->bool{match hit{motion::DashHit::ExportCsv=>export::available(&d.points,now()),motion::DashHit::Preference(quotahub::startup::COMMAND)=>d.startup.can_toggle(),motion::DashHit::Preference(45|46|47)=>d._xaml,motion::DashHit::Preference(110)=>d.settings.counters[0]!=Default::default(),motion::DashHit::Preference(126)=>d.settings.counters[1]!=Default::default(),_=>true}}
 fn settings_page(c:&mut Draw,d:&Data,tab:usize){let t=c.t;let a=d.settings;let l=a.layout;
  c.button("‹  Dashboard",28.,18.,110.,34.,false,true);c.tx("Settings",155.,18.,255.,34.,24.,600,t.text);
- for (j,(x,label)) in motion::SETTINGS_TABS.iter().enumerate(){c.button(label,*x,18.,76.,34.,tab==3+j,true);}
+ for (j,(x,label)) in motion::SETTINGS_TABS.iter().enumerate(){c.button(label,*x,18.,92.,34.,tab==3+j,true);}
  if tab==6 {
   let cfg=quotahub::reset_alerts::Config::load();
   c.card(28.,68.,393.,510.);c.card(428.,68.,384.,510.);
@@ -172,26 +172,6 @@ fn settings_page(c:&mut Draw,d:&Data,tab:usize){let t=c.t;let a=d.settings;let l
    if e.url().is_some() {c.button(&text,444.,360.+i as f32*36.,350.,32.,false,true);}
    else {c.tx(&text,444.,360.+i as f32*36.,350.,24.,12.,400,t.text);}
   }
-  return;
- }
- if tab==7 || tab==8 {
-  c.card(28.,68.,393.,532.);c.card(428.,68.,384.,532.);
-  let controls=if tab==7{motion::WIDGET_CONTROLS}else{motion::HOVER_CONTROLS};
-  for b in controls {
-   let active=match b.cmd{540=>a.provider_widget,541=>a.unified_hover,542=>a.hover_graphs,543=>a.hover_resets,544=>a.widget_reset_indicator,545..=546=>a.widget_visible[(b.cmd-545)as usize],547..=548=>a.hover_providers[(b.cmd-547)as usize],550..=557=>a.widget_modes[((b.cmd-550)/4)as usize]==((b.cmd-550)%4)as u8,_=>false};
-   c.button(b.label,b.x,b.y,b.w,34.,active,true);
-  }
-  if tab==7 {
-   for (y,label) in [(82.,"Provider widget"),(160.,"Providers"),(238.,"Codex"),(316.,"Claude")] {c.tx(label,44.,y,350.,24.,14.,600,t.text);}
-   c.tx("Live preview",444.,82.,350.,28.,18.,600,t.text);
-   let v=d.snapshot.as_ref();
-   let values=[v.and_then(|s|s.five_hour.as_ref()).map(|w|w.remaining_percent),v.and_then(|s|s.weekly.as_ref()).map(|w|w.remaining_percent)];
-   for i in 0..2 {if a.widget_visible[i] {
-    let val=|j:usize|values[j].map(|n|format!("{n}%")).unwrap_or_else(||"-".into());
-    let text=match a.widget_modes[i]{0=>val(0),1=>val(1),2=>values.into_iter().flatten().min().map(|n|format!("{n}%")).unwrap_or_else(||"-".into()),_=>format!("{}/{}",val(0),val(1))};
-    c.tx(&format!("{}  {text}",if i==0{"Codex"}else{"Claude"}),444.,120.+i as f32*36.,350.,32.,15.,600,t.text);
-   }}
-  } else {for (y,label) in [(82.,"Hover"),(160.,"Providers"),(238.,"Display options")] {c.tx(label,44.,y,350.,24.,14.,600,t.text);}}
   return;
  }
  if tab>=4{counter_settings_page(c,d,tab-4);return;}
@@ -236,9 +216,6 @@ fn repaint(h:HWND){if !h.0.is_null(){unsafe{let _=InvalidateRect(Some(h),None,fa
 fn viewport(h:HWND)->Option<motion::Viewport>{unsafe{let mut r=RECT::default();GetClientRect(h,&mut r).ok()?;let tab=STATE.with(|s|s.borrow().tab);motion::Viewport::for_page(r.right-r.left,r.bottom-r.top,windows::Win32::UI::HiDpi::GetDpiForWindow(h).max(96),tab)}}
 fn mouse_logical(v:motion::Viewport,lp:LPARAM)->Option<(f32,f32)>{v.logical((lp.0 as u16 as i16)as i32,((lp.0>>16)as u16 as i16)as i32)}
 pub fn is_open()->bool{STATE.with(|s|{let s=s.borrow();!s.dash.0.is_null()||!s.hover.0.is_null()||s.target.is_some()})}
-pub fn provider_data(snapshots:[Option<Snapshot>;2],points:[std::sync::Arc<Vec<Point>>;2]){
- STATE.with(|s|{let mut s=s.borrow_mut();s.providers=snapshots;s.provider_points=points;});
-}
 pub fn update(snapshot:Option<Snapshot>,status:String,stale:bool,busy:bool,xaml:bool,points:std::sync::Arc<Vec<Point>>,settings:Settings,identified:bool,history_error:bool,startup:quotahub::startup::View){let (a,b,lang_changed)=STATE.with(|s|{let mut s=s.borrow_mut();let lang_changed=s.data.settings.language!=settings.language;if s.data.settings.animations&&!settings.animations{let tab=s.tab.min(2);s.nav.underline=gui::Tween::new(36.+102.*tab as f32);s.nav.reveal=gui::Tween::new(1.);if !s.dash.0.is_null(){unsafe{let _=KillTimer(Some(s.dash),DASH_ANIM);}}}s.data=Data{snapshot,status,stale,busy,_xaml:xaml,points,settings,identified,history_error,startup};s.content=None;s.dirty=true;(s.dash,s.hover,lang_changed)});if lang_changed&&!a.0.is_null(){unsafe{let _=SetWindowTextW(a,&windows::core::HSTRING::from(tr("QuotaHub \u{b7} Usage")));}}redraw(a);redraw(b);}
 fn inside(p:POINT,r:RECT)->bool{p.x>=r.left&&p.x<r.right&&p.y>=r.top&&p.y<r.bottom}
 fn cursor()->POINT{let mut p=POINT::default();unsafe{let _=GetCursorPos(&mut p);}p}
@@ -326,15 +303,8 @@ fn present_hover(h:HWND,force:bool){if h.0.is_null(){return;}STATE.with(|s|{
  if s.rendered_light!=Some(light)||s.rendered_minute!=minute{s.content=None;s.dirty=true;s.rendered_light=Some(light);s.rendered_minute=minute;}
  if !force&&!s.dirty&&s.fade_started.is_none()&&s.fade_out.is_none()&&s.cross.is_none()&&s.content.as_ref().is_some_and(|c|c.w==(HW*scale).round()as i32&&c.h==(HH*scale).round()as i32){return;}
  if s.content.as_ref().is_none_or(|c|c.w!=(HW*scale).round()as i32||c.h!=(HH*scale).round()as i32){
-  if s.data.settings.unified_hover || s.data.settings.provider_widget {
-   let State{data,providers,provider_points,hover_fonts,content,..}=&mut *s;
-   let mut settings=data.settings;
-   if !settings.unified_hover {settings.hover_providers=[target.index==0,target.index==1];}
-   *content=Some(win_card::unified(hover_fonts,scale,light,providers,provider_points,settings));
-  } else {
   let State{data,hover_fonts,scrub,content,..}=&mut *s;let v=data.window(target.index);let reset=v.and_then(|v|v.reset_at_unix);let countdown=if reset.is_some_and(|r|r<=now()){"Reset due Â- awaiting refresh".into()}else if reset.is_some(){format!("{} {}",tr("Resets in"),remain(reset))}else{"Reset time unavailable".into()};
   *content=Some(win_card::content(hover_fonts,scale,light,target.index,v,&countdown,&data.points,*scrub,data.settings.threshold_for(target.index),!data.stale&&data.status=="Connected"));
-  }
  }
  let Some(content)=s.content.clone()else{return;};let (mut t,mut showing,mut initial)=(1.,true,255u8);let mut old=None;let mut bounds=None;
  if let Some((_,at))=s.cross{t=(at.elapsed().as_secs_f32()*1000./motion::CROSS_MS as f32).min(1.);let e=motion::cross_ease(t);old=s.old_content.clone().filter(|o|o.w==content.w&&o.h==content.h);if let (Some(from),Some(_))=(s.cross_from,old.as_ref()){bounds=Some((from,pos));pos.x=from.x+((pos.x-from.x)as f32*e).round()as i32;pos.y=from.y+((pos.y-from.y)as f32*e).round()as i32;}else{t=1.;}if t>=1.{s.cross=None;s.old_content=None;s.cross_from=None;old=None;bounds=None;}}
