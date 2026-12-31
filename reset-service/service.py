@@ -40,7 +40,7 @@ def mobile_message(provider, kind, title, url, timezone_name=None):
         headers['X-Actions'] = 'view, Ver anuncio, ' + url
         headers['X-Click'] = url
     # Keep the original message and ISO timestamp for the Windows client.
-    body = f'{kind}: {title}\n{detail}\n{url}'
+    body = f'{title.removeprefix(kind + chr(58)).strip()}\n{detail}\n{url}'
     return body.encode(), headers
 
 def entries(data):

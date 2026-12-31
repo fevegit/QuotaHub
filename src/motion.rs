@@ -57,7 +57,26 @@ pub const CONTROLS:&[SettingControl]=&[
  SettingControl{cmd:26,label:"10%",x:552.,y:346.,w:100.},
  SettingControl{cmd:27,label:"25%",x:660.,y:346.,w:100.},
  ];
-pub const SETTINGS_TABS:[(f32,&str);4]=[(425.,"General"),(522.,"5-hour limit"),(619.,"Weekly limit"),(716.,"Reset Alerts")];
+pub const SETTINGS_TABS:[(f32,&str);6]=[(360.,"General"),(438.,"5-hour limit"),(516.,"Weekly limit"),(594.,"Reset Alerts"),(672.,"Widget"),(750.,"Hover")];
+pub const WIDGET_CONTROLS:&[SettingControl]=&[
+ SettingControl{cmd:540,label:"Provider widget",x:44.,y:112.,w:170.},
+ SettingControl{cmd:545,label:"Codex",x:44.,y:190.,w:170.},
+ SettingControl{cmd:546,label:"Claude",x:226.,y:190.,w:170.},
+ SettingControl{cmd:550,label:"5-hour",x:44.,y:268.,w:80.},
+ SettingControl{cmd:551,label:"Weekly",x:130.,y:268.,w:80.},
+ SettingControl{cmd:552,label:"Lowest",x:216.,y:268.,w:80.},
+ SettingControl{cmd:553,label:"Both",x:302.,y:268.,w:80.},
+ SettingControl{cmd:554,label:"5-hour",x:44.,y:346.,w:80.},
+ SettingControl{cmd:555,label:"Weekly",x:130.,y:346.,w:80.},
+ SettingControl{cmd:556,label:"Lowest",x:216.,y:346.,w:80.},
+ SettingControl{cmd:557,label:"Both",x:302.,y:346.,w:80.},
+ SettingControl{cmd:544,label:"Upcoming reset indicator",x:44.,y:424.,w:260.}];
+pub const HOVER_CONTROLS:&[SettingControl]=&[
+ SettingControl{cmd:541,label:"Unified hover",x:44.,y:112.,w:170.},
+ SettingControl{cmd:547,label:"Codex",x:44.,y:190.,w:170.},
+ SettingControl{cmd:548,label:"Claude",x:226.,y:190.,w:170.},
+ SettingControl{cmd:542,label:"History graphs",x:44.,y:268.,w:170.},
+ SettingControl{cmd:543,label:"Extraordinary resets",x:226.,y:268.,w:170.}];
 // These controls share the same command IDs as the per-counter context menu.
 pub const COUNTER_CONTROLS:&[SettingControl]=&[
  SettingControl{cmd:0,label:"Icon",x:44.,y:112.,w:115.},
@@ -74,8 +93,12 @@ pub const COUNTER_CONTROLS:&[SettingControl]=&[
 ];
 pub fn settings_page_hit(x:f32,y:f32,tab:usize)->Option<DashHit>{
  if (28.0..138.0).contains(&x)&&(18.0..52.0).contains(&y){return Some(DashHit::Back);}
- if (18.0..52.0).contains(&y){for (i,(left,_)) in SETTINGS_TABS.iter().enumerate(){if (*left..*left+92.).contains(&x){return Some(DashHit::SettingsPage(3+i));}}}
+ if (18.0..52.0).contains(&y){for (i,(left,_)) in SETTINGS_TABS.iter().enumerate(){if (*left..*left+76.).contains(&x){return Some(DashHit::SettingsPage(3+i));}}}
  if tab==3&&(622.0..656.0).contains(&y){if (574.0..686.0).contains(&x){return Some(DashHit::Preference(70));}if (694.0..806.0).contains(&x){return Some(DashHit::Preference(71));}}
+ if tab==7 || tab==8 {
+  let controls=if tab==7{WIDGET_CONTROLS}else{HOVER_CONTROLS};
+  return controls.iter().find(|c|(c.x..c.x+c.w).contains(&x)&&(c.y..c.y+34.).contains(&y)).map(|c|DashHit::Preference(c.cmd));
+ }
  if tab==6 {
   if (444.0..794.0).contains(&x) {
    for i in 0..3 {

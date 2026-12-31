@@ -136,7 +136,7 @@ fn dashboard(c:&mut Draw,d:&Data,i:usize,tab:usize,range:usize,underline:f32,end
 fn control_enabled(hit:motion::DashHit,d:&Data)->bool{match hit{motion::DashHit::ExportCsv=>export::available(&d.points,now()),motion::DashHit::Preference(quotahub::startup::COMMAND)=>d.startup.can_toggle(),motion::DashHit::Preference(45|46|47)=>d._xaml,motion::DashHit::Preference(110)=>d.settings.counters[0]!=Default::default(),motion::DashHit::Preference(126)=>d.settings.counters[1]!=Default::default(),_=>true}}
 fn settings_page(c:&mut Draw,d:&Data,tab:usize){let t=c.t;let a=d.settings;let l=a.layout;
  c.button("‹  Dashboard",28.,18.,110.,34.,false,true);c.tx("Settings",155.,18.,255.,34.,24.,600,t.text);
- for (j,(x,label)) in motion::SETTINGS_TABS.iter().enumerate(){c.button(label,*x,18.,92.,34.,tab==3+j,true);}
+ for (j,(x,label)) in motion::SETTINGS_TABS.iter().enumerate(){c.button(label,*x,18.,76.,34.,tab==3+j,true);}
  if tab==6 {
   let cfg=quotahub::reset_alerts::Config::load();
   c.card(28.,68.,393.,510.);c.card(428.,68.,384.,510.);
@@ -172,6 +172,26 @@ fn settings_page(c:&mut Draw,d:&Data,tab:usize){let t=c.t;let a=d.settings;let l
    if e.url().is_some() {c.button(&text,444.,360.+i as f32*36.,350.,32.,false,true);}
    else {c.tx(&text,444.,360.+i as f32*36.,350.,24.,12.,400,t.text);}
   }
+  return;
+ }
+ if tab==7 || tab==8 {
+  c.card(28.,68.,393.,532.);c.card(428.,68.,384.,532.);
+  let controls=if tab==7{motion::WIDGET_CONTROLS}else{motion::HOVER_CONTROLS};
+  for b in controls {
+   let active=match b.cmd{540=>a.provider_widget,541=>a.unified_hover,542=>a.hover_graphs,543=>a.hover_resets,544=>a.widget_reset_indicator,545..=546=>a.widget_visible[(b.cmd-545)as usize],547..=548=>a.hover_providers[(b.cmd-547)as usize],550..=557=>a.widget_modes[((b.cmd-550)/4)as usize]==((b.cmd-550)%4)as u8,_=>false};
+   c.button(b.label,b.x,b.y,b.w,34.,active,true);
+  }
+  if tab==7 {
+   for (y,label) in [(82.,"Provider widget"),(160.,"Providers"),(238.,"Codex"),(316.,"Claude")] {c.tx(label,44.,y,350.,24.,14.,600,t.text);}
+   c.tx("Live preview",444.,82.,350.,28.,18.,600,t.text);
+   let v=d.snapshot.as_ref();
+   let values=[v.and_then(|s|s.five_hour.as_ref()).map(|w|w.remaining_percent),v.and_then(|s|s.weekly.as_ref()).map(|w|w.remaining_percent)];
+   for i in 0..2 {if a.widget_visible[i] {
+    let val=|j:usize|values[j].map(|n|format!("{n}%")).unwrap_or_else(||"-".into());
+    let text=match a.widget_modes[i]{0=>val(0),1=>val(1),2=>values.into_iter().flatten().min().map(|n|format!("{n}%")).unwrap_or_else(||"-".into()),_=>format!("{}/{}",val(0),val(1))};
+    c.tx(&format!("{}  {text}",if i==0{"Codex"}else{"Claude"}),444.,120.+i as f32*36.,350.,32.,15.,600,t.text);
+   }}
+  } else {for (y,label) in [(82.,"Hover"),(160.,"Providers"),(238.,"Display options")] {c.tx(label,44.,y,350.,24.,14.,600,t.text);}}
   return;
  }
  if tab>=4{counter_settings_page(c,d,tab-4);return;}
