@@ -335,8 +335,8 @@ impl App {
     fn reset_balloon(&mut self,hwnd:HWND,provider:usize,message:&str) {
         play_reset_sound(provider);
         let entry=quotahub::reset_alerts::Entry{provider,message:message.into(),observed:0};
-        if let Err(e)=reset_toast(provider,message,entry.url(),entry.announced_at()) {
-            eprintln!("Reset toast failed: {e}");
+        if toast_disabled() || reset_toast(provider,message,entry.url(),entry.announced_at()).is_err() {
+            reset_popup(provider,message,entry.url(),entry.announced_at());
         }
         let _=hwnd;
     }
@@ -495,6 +495,41 @@ fn menu(hwnd: HWND) {
     }
 }
 
+fn toast_disabled()->bool {
+    use windows::Win32::System::Registry::*;
+    let mut value=1u32;
+    let mut size=4u32;
+    unsafe {RegGetValueW(HKEY_CURRENT_USER,w!("Software\\Microsoft\\Windows\\CurrentVersion\\PushNotifications"),w!("ToastEnabled"),RRF_RT_REG_DWORD,None,Some((&mut value as *mut u32).cast()),Some(&mut size)).is_ok() && value==0}
+}
+thread_local! {static POPUP:RefCell<(HWND,Option<String>,String)>=const {RefCell::new((HWND(std::ptr::null_mut()),None,String::new()))};}
+unsafe extern "system" fn popup_proc(h:HWND,msg:u32,wp:WPARAM,lp:LPARAM)->LRESULT {
+    use windows::Win32::Graphics::Gdi::*;
+    unsafe {match msg {
+        WM_PAINT=>{let mut ps=PAINTSTRUCT::default();let dc=BeginPaint(h,&mut ps);let mut r=windows::Win32::Foundation::RECT::default();let _=GetClientRect(h,&mut r);let _=FillRect(dc,&r,GetSysColorBrush(COLOR_WINDOW));r.left+=16;r.right-=16;r.top+=12;let _=SetBkMode(dc,TRANSPARENT);let _=SetTextColor(dc,windows::Win32::Foundation::COLORREF(GetSysColor(COLOR_WINDOWTEXT)));POPUP.with(|p|{let mut text:Vec<u16>=p.borrow().2.encode_utf16().collect();let _=DrawTextW(dc,&mut text,&mut r,DT_WORDBREAK|DT_NOPREFIX);});let _=EndPaint(h,&ps);LRESULT(0)},
+        WM_LBUTTONUP=>{let url=POPUP.with(|p|p.borrow().1.clone());if let Some(url)=url {let wide:Vec<u16>=url.encode_utf16().chain(Some(0)).collect();let _=windows::Win32::UI::Shell::ShellExecuteW(None,w!("open"),PCWSTR(wide.as_ptr()),None,None,SW_SHOWNORMAL);}let _=DestroyWindow(h);LRESULT(0)},
+        WM_TIMER=>{let _=DestroyWindow(h);LRESULT(0)},
+        WM_DESTROY=>{let _=KillTimer(Some(h),1);POPUP.with(|p|{let mut p=p.borrow_mut();if p.0==h{*p=(HWND::default(),None,String::new());}});LRESULT(0)},
+        WM_MOUSEACTIVATE=>LRESULT(MA_NOACTIVATE as isize),
+        _=>DefWindowProcW(h,msg,wp,lp)
+    }}
+}
+fn reset_popup(provider:usize,message:&str,url:Option<&str>,at:Option<i64>) {
+    use windows::Win32::Foundation::RECT;
+    unsafe {
+        let old=POPUP.with(|p|p.borrow().0);if !old.is_invalid(){let _=DestroyWindow(old);}
+        let Ok(inst)=GetModuleHandleW(None) else{return;};
+        let class=w!("QuotaHub.ResetPopup");
+        let wc=WNDCLASSW{lpfnWndProc:Some(popup_proc),hInstance:inst.into(),lpszClassName:class,..Default::default()};
+        let _=RegisterClassW(&wc);
+        let mut r=RECT::default();if SystemParametersInfoW(SPI_GETWORKAREA,0,Some((&mut r as *mut RECT).cast()),SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)).is_err(){return;}
+        let date=at.and_then(|t|chrono::DateTime::from_timestamp(t,0)).map(|d|d.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default();
+        let text=format!("QuotaHub - {}\n{}\n{}",if provider==0{"OpenAI"}else{"Claude"},message,date);
+        POPUP.with(|p|{*p.borrow_mut()=(HWND::default(),url.map(str::to_owned),text);});
+        if let Ok(h)=CreateWindowExW(WS_EX_TOPMOST|WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE,class,w!("QuotaHub"),WS_POPUP|WS_BORDER,r.right-376,r.bottom-156,360,140,None,None,Some(inst.into()),None){
+            POPUP.with(|p|p.borrow_mut().0=h);let _=ShowWindow(h,SW_SHOWNOACTIVATE);SetTimer(Some(h),1,10000,None);
+        }
+    }
+}
 fn register_toasts() {
     unsafe { let _=windows::Win32::System::WinRT::RoInitialize(windows::Win32::System::WinRT::RO_INIT_MULTITHREADED); }
     use windows::Win32::System::Registry::*;
@@ -699,4 +734,3 @@ pub fn run() {
         let _ = CloseHandle(mutex);
     }
 }
-
