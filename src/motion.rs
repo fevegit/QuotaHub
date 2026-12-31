@@ -77,6 +77,12 @@ pub fn settings_page_hit(x:f32,y:f32,tab:usize)->Option<DashHit>{
  if (18.0..52.0).contains(&y){for (i,(left,_)) in SETTINGS_TABS.iter().enumerate(){if (*left..*left+92.).contains(&x){return Some(DashHit::SettingsPage(3+i));}}}
  if tab==3&&(622.0..656.0).contains(&y){if (574.0..686.0).contains(&x){return Some(DashHit::Preference(70));}if (694.0..806.0).contains(&x){return Some(DashHit::Preference(71));}}
  if tab==6 {
+  if (444.0..794.0).contains(&x) {
+   for i in 0..3 {
+    let top=360.+i as f32*36.;
+    if (top..top+32.).contains(&y) {return Some(DashHit::Preference(210+i));}
+   }
+  }
   return RESET_CONTROLS.iter().find(|c|(c.x..c.x+c.w).contains(&x)&&(c.y..c.y+34.).contains(&y)).map(|c|DashHit::Preference(c.cmd));
  }
  if tab==3 && (444.0..794.0).contains(&x)&&(510.0..544.0).contains(&y){return Some(DashHit::SettingsPage(6));}
@@ -220,9 +226,9 @@ pub const RESET_CONTROLS:&[SettingControl]=&[
  SettingControl{cmd:206,label:"Import relay config",x:444.,y:112.,w:250.},
  SettingControl{cmd:208,label:"OpenAI alerts",x:44.,y:310.,w:170.},
  SettingControl{cmd:209,label:"Claude alerts",x:226.,y:310.,w:170.},
- SettingControl{cmd:210,label:"Latest source",x:444.,y:530.,w:110.},
- SettingControl{cmd:211,label:"Previous",x:562.,y:530.,w:110.},
- SettingControl{cmd:212,label:"Earlier",x:680.,y:530.,w:110.},
+
+
+
  SettingControl{cmd:213,label:"Older",x:444.,y:485.,w:110.},
  SettingControl{cmd:214,label:"Newer",x:562.,y:485.,w:110.},
 ];

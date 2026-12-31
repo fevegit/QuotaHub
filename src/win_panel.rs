@@ -143,7 +143,10 @@ fn settings_page(c:&mut Draw,d:&Data,tab:usize){let t=c.t;let a=d.settings;let l
   c.tx("Reset Alerts",44.,78.,350.,28.,18.,600,t.text);
   c.tx("Private relay",444.,78.,350.,28.,18.,600,t.text);
   for b in motion::RESET_CONTROLS {c.button(b.label,b.x,b.y,b.w,34.,match b.cmd{200=>cfg.enabled,201=>cfg.reminders,207=>cfg.public_feed,208=>!cfg.disabled[0],209=>!cfg.disabled[1],_=>false},true);}
-  c.tx("Select WAV files for each provider.",44.,175.,350.,24.,13.,400,t.dim);
+  for (i,sound) in cfg.sounds.iter().enumerate() {
+   let name=sound.as_deref().and_then(|p|std::path::Path::new(p).file_name()).map(|n|n.to_string_lossy().chars().take(24).collect::<String>()).unwrap_or_else(||"System sound".into());
+   c.tx(&name,44.+i as f32*182.,188.,170.,24.,12.,400,t.dim);
+  }
   let v=quotahub::reset_alerts::view();
   let local=|n:i64| chrono::DateTime::from_timestamp(n,0).map(|d|d.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M:%S").to_string()).unwrap_or_default();
   let heartbeat=v.heartbeat.map(|t|chrono::Utc::now().timestamp().saturating_sub(t)<=900).unwrap_or(false);
@@ -158,7 +161,9 @@ fn settings_page(c:&mut Draw,d:&Data,tab:usize){let t=c.t;let a=d.settings;let l
   for (i,e) in v.entries.iter().rev().skip(v.page*3).take(3).enumerate() {
    let label=if e.provider==0{"OpenAI"}else{"Claude"};
    let summary=e.message.lines().next().unwrap_or("").chars().take(38).collect::<String>();
-   c.tx(&format!("{label}: {summary}"),444.,360.+i as f32*32.,350.,24.,12.,400,t.text);
+   let text=format!("{label}: {summary}");
+   if e.url().is_some() {c.button(&text,444.,360.+i as f32*36.,350.,32.,false,true);}
+   else {c.tx(&text,444.,360.+i as f32*36.,350.,24.,12.,400,t.text);}
   }
   return;
  }

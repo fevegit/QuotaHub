@@ -93,6 +93,12 @@ pub struct Entry {
     pub observed: i64,
 }
 impl Entry {
+    pub fn is_test(&self)->bool {
+        let s=self.message.to_lowercase();
+        s.contains("simulacion") || s.contains("simulation") || s.contains("quota hub test") ||
+            s.contains("quotahub test:") || s.contains("delivery test") || s.contains("prueba de entrega")
+    }
+
     pub fn url(&self)->Option<&str> {
         self.message.split_whitespace().find(|s| s.starts_with("https://") &&
             ["https://openai.com/","https://www.anthropic.com/","https://community.openai.com/","https://x.com/thsottiaux/","https://twitter.com/thsottiaux/","https://status.openai.com/","https://status.claude.com/"].iter().any(|p|s.starts_with(p)))
@@ -110,9 +116,22 @@ pub struct View {
     pub entries: Vec<Entry>,
     pub page: usize,
 }
+fn load_history()->Vec<Entry> {
+    let Some(root)=root() else{return Vec::new()};
+    let entries:Vec<Entry>=read_json(&root.join("reset-history.json")).unwrap_or_default();
+    let (tests,real):(Vec<_>,Vec<_>)=entries.into_iter().partition(Entry::is_test);
+    if !tests.is_empty() {
+        let mut archive:Vec<Entry>=read_json(&root.join("reset-test-history.json")).unwrap_or_default();
+        archive.extend(tests);
+        if write_json(&root.join("reset-test-history.json"),&archive).is_ok() {
+            let _=write_json(&root.join("reset-history.json"),&real);
+        }
+    }
+    real
+}
 thread_local! {
     static VIEW:std::cell::RefCell<View> = std::cell::RefCell::new(View {
-        entries:root().and_then(|p|read_json(&p.join("reset-history.json"))).unwrap_or_default(),
+        entries:load_history(),
         ..Default::default()
     });
 }
@@ -126,6 +145,19 @@ pub fn checked(connected:bool,heartbeat:Option<i64>,batches:&[(usize,Vec<Message
         for (provider, messages) in batches {
             for m in messages {
                 if let Some(text)=&m.message {
+                    let entry=Entry{provider:*provider,message:text.clone(),observed:now};
+                    if entry.is_test() {
+                        if let Some(p)=root() {
+                            let path=p.join("reset-test-history.json");
+                            let mut tests:Vec<Entry>=read_json(&path).unwrap_or_default();
+                            if !tests.iter().any(|e|e.provider==*provider && e.message==*text) {
+                                tests.push(entry);
+                                if tests.len()>100 {tests.remove(0);}
+                                let _=write_json(&path,&tests);
+                            }
+                        }
+                        continue;
+                    }
                     if !v.entries.iter().any(|e|e.provider==*provider && e.message==*text) {
                         v.entries.push(Entry{provider:*provider,message:text.clone(),observed:now});changed=true;
                     }
@@ -153,4 +185,14 @@ pub fn history_page(delta:i32) {
         let max=v.entries.len().saturating_sub(1)/3;
         v.page=(v.page as i32+delta).clamp(0,max as i32) as usize;
     });
+}
+
+#[cfg(test)] mod test_filter_tests {
+ use super::*;
+ #[test] fn simulations_are_separate(){
+  for text in ["SIMULACION QuotaHub: prueba de entrega OpenAI","QuotaHub test: openai","SIMULATION QuotaHub: Claude delivery test"] {
+   assert!(Entry{message:text.into(),..Default::default()}.is_test());
+  }
+  assert!(!Entry{message:"Codex usage limits will reset".into(),..Default::default()}.is_test());
+ }
 }
