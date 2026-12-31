@@ -106,7 +106,8 @@ impl Entry {
             ["https://openai.com/","https://www.anthropic.com/","https://community.openai.com/","https://x.com/thsottiaux/","https://twitter.com/thsottiaux/","https://status.openai.com/","https://status.claude.com/"].iter().any(|p|s.starts_with(p)))
     }
     pub fn announced_at(&self)->Option<i64> {
-        if !self.message.to_lowercase().contains("announced") && !self.message.to_lowercase().contains("scheduled") {return None;}
+        let text=self.message.to_lowercase();
+        if text.contains("applied:") || (!text.contains("announced") && !text.contains("announcement") && !text.contains("scheduled")) {return None;}
         self.message.split_whitespace().filter_map(|s|chrono::DateTime::parse_from_rfc3339(s.trim_matches([',',';','(',')'])).ok().map(|d|d.timestamp())).min()
     }
 }

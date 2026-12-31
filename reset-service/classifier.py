@@ -1,5 +1,6 @@
 """Conservative classification of official quota announcements."""
 import hashlib
+import datetime
 import re
 from urllib.parse import urlparse
 
@@ -22,7 +23,7 @@ def classify(provider, url, title, body):
         return "review"
     if not re.search(r"\b(extraordinary|one.time|global|promotional|additional|everyone|all users)\b", text):
         return "review"
-    if re.search(r"\b(will reset|will be reset|will refresh|scheduled for)\b", text):
+    if re.search(r"\b(will reset|will be reset|will refresh|(?:already )?scheduled)\b", text):
         return "announced"
     if re.search(r"\b(have reset|has reset|was reset|were reset|have been reset|has been reset)\b", text):
         return "applied"
@@ -31,3 +32,14 @@ def classify(provider, url, title, body):
 def event_key(provider, url, title):
     value = f"{provider}\n{url.split('#')[0]}\n{' '.join(title.lower().split())}"
     return hashlib.sha256(value.encode()).hexdigest()
+
+
+def revision_key(provider, url, kind, title, body):
+    # Only explicit timezone-aware timestamps affect the countdown.
+    times = []
+    for value in re.findall(r'\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:\d{2})\b', title + ' ' + body):
+        try:
+            times.append(datetime.datetime.fromisoformat(value.replace('Z', '+00:00')).astimezone(datetime.timezone.utc).isoformat())
+        except ValueError:
+            pass
+    return event_key(provider, url, title) + ':' + kind + ':' + hashlib.sha256('|'.join(sorted(set(times))).encode()).hexdigest(), sorted(set(times))

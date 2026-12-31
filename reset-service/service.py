@@ -6,7 +6,7 @@ import sqlite3
 import time
 import urllib.request
 import xml.etree.ElementTree as ET
-from classifier import classify, event_key
+from classifier import classify, event_key, revision_key
 from mirror import TOPIC, candidates
 import sysnote
 
@@ -33,10 +33,10 @@ def process(provider, data, db, send):
         kind = classify(provider, url, title, body)
         if kind not in ("announced", "applied"):
             continue
-        key = event_key(provider, url, title) + ":" + kind
-        if db.execute("SELECT 1 FROM sent WHERE id=?", (key,)).fetchone():
+        key, times = revision_key(provider, url, kind, title, body)
+        if db.execute("SELECT 1 FROM sent WHERE id=?", (key,)).fetchone() or (not times and db.execute("SELECT 1 FROM sent WHERE id=?", (event_key(provider, url, title) + ":" + kind,)).fetchone()):
             continue
-        send(provider, kind, title, url)
+        send(provider, kind, title + ((" " + " ".join(times)) if times else ""), url)
         db.execute("INSERT OR IGNORE INTO sent VALUES (?)", (key,))
         db.commit()
 
@@ -141,9 +141,15 @@ def main():
             next_due['sysnote'] = time.monotonic() + 300
             try:
                 for kind, title, url in sysnote.discover(sysnote.fetch(sysnote.FEED)):
+                    import hashlib
                     key = 'mirror:' + url
-                    if not db.execute('SELECT 1 FROM sent WHERE id=?', (key,)).fetchone():
-                        send('openai', kind, title, url)
+                    revision = 'sysnote:' + url + ':' + hashlib.sha256((kind + title).encode()).hexdigest()
+                    previous = db.execute('SELECT 1 FROM sent WHERE id LIKE ?', ('sysnote:' + url + ':%',)).fetchone()
+                    known = db.execute('SELECT 1 FROM sent WHERE id=?', (key,)).fetchone()
+                    if not db.execute('SELECT 1 FROM sent WHERE id=?', (revision,)).fetchone():
+                        if previous or not known:
+                            send('openai', kind, title, url)
+                        db.execute('INSERT OR IGNORE INTO sent VALUES (?)', (revision,))
                         db.execute('INSERT OR IGNORE INTO sent VALUES (?)', (key,))
                         db.commit()
             except Exception as error:
