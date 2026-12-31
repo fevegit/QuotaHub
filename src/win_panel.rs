@@ -136,7 +136,7 @@ fn dashboard(c:&mut Draw,d:&Data,i:usize,tab:usize,range:usize,underline:f32,end
 fn control_enabled(hit:motion::DashHit,d:&Data)->bool{match hit{motion::DashHit::ExportCsv=>export::available(&d.points,now()),motion::DashHit::Preference(quotahub::startup::COMMAND)=>d.startup.can_toggle(),motion::DashHit::Preference(45|46|47)=>d._xaml,motion::DashHit::Preference(110)=>d.settings.counters[0]!=Default::default(),motion::DashHit::Preference(126)=>d.settings.counters[1]!=Default::default(),_=>true}}
 fn settings_page(c:&mut Draw,d:&Data,tab:usize){let t=c.t;let a=d.settings;let l=a.layout;
  c.button("‹  Dashboard",28.,18.,110.,34.,false,true);c.tx("Settings",155.,18.,255.,34.,24.,600,t.text);
- for (j,(x,label)) in motion::SETTINGS_TABS.iter().enumerate(){c.button(label,*x,18.,120.,34.,tab==3+j,true);}
+ for (j,(x,label)) in motion::SETTINGS_TABS.iter().enumerate(){c.button(label,*x,18.,92.,34.,tab==3+j,true);}
  if tab==6 {
   let cfg=quotahub::reset_alerts::Config::load();
   c.card(28.,68.,393.,300.);c.card(428.,68.,384.,300.);

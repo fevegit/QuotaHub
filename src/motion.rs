@@ -57,7 +57,7 @@ pub const CONTROLS:&[SettingControl]=&[
  SettingControl{cmd:26,label:"10%",x:552.,y:346.,w:100.},
  SettingControl{cmd:27,label:"25%",x:660.,y:346.,w:100.},
  ];
-pub const SETTINGS_TABS:[(f32,&str);3]=[(425.,"General"),(555.,"5-hour limit"),(685.,"Weekly limit")];
+pub const SETTINGS_TABS:[(f32,&str);4]=[(425.,"General"),(522.,"5-hour limit"),(619.,"Weekly limit"),(716.,"Reset Alerts")];
 // These controls share the same command IDs as the per-counter context menu.
 pub const COUNTER_CONTROLS:&[SettingControl]=&[
  SettingControl{cmd:0,label:"Icon",x:44.,y:112.,w:115.},
@@ -74,7 +74,7 @@ pub const COUNTER_CONTROLS:&[SettingControl]=&[
 ];
 pub fn settings_page_hit(x:f32,y:f32,tab:usize)->Option<DashHit>{
  if (28.0..138.0).contains(&x)&&(18.0..52.0).contains(&y){return Some(DashHit::Back);}
- if (18.0..52.0).contains(&y){for (i,(left,_)) in SETTINGS_TABS.iter().enumerate(){if (*left..*left+120.).contains(&x){return Some(DashHit::SettingsPage(3+i));}}}
+ if (18.0..52.0).contains(&y){for (i,(left,_)) in SETTINGS_TABS.iter().enumerate(){if (*left..*left+92.).contains(&x){return Some(DashHit::SettingsPage(3+i));}}}
  if tab==3&&(622.0..656.0).contains(&y){if (574.0..686.0).contains(&x){return Some(DashHit::Preference(70));}if (694.0..806.0).contains(&x){return Some(DashHit::Preference(71));}}
  if tab==6 {
   return RESET_CONTROLS.iter().find(|c|(c.x..c.x+c.w).contains(&x)&&(c.y..c.y+34.).contains(&y)).map(|c|DashHit::Preference(c.cmd));
@@ -88,7 +88,7 @@ pub fn settings_page_hit(x:f32,y:f32,tab:usize)->Option<DashHit>{
 #[cfg(test)]fn settings_hit(x:f32,y:f32)->Option<DashHit>{settings_page_hit(x,y,3)}
 #[cfg(test)]mod counter_pages_tests{use super::*;
  #[test]fn per_counter_controls_keep_identity(){for tab in [4,5]{for c in COUNTER_CONTROLS{assert_eq!(dashboard_hit(c.x+1.,c.y+1.,tab,false),Some(DashHit::Preference(100+(tab as u32-4)*16+c.cmd)));}}}
- #[test]fn settings_navigation_and_usage_link(){assert_eq!(dashboard_hit(560.,30.,3,false),Some(DashHit::SettingsPage(4)));assert_eq!(dashboard_hit(690.,30.,4,false),Some(DashHit::SettingsPage(5)));assert_eq!(dashboard_hit(700.,600.,0,false),Some(DashHit::ManageUsage));assert_ne!(dashboard_hit(700.,600.,3,false),Some(DashHit::ManageUsage));assert_eq!(dashboard_hit(163.,120.,4,false),None);}
+ #[test]fn settings_navigation_and_usage_link(){assert_eq!(dashboard_hit(560.,30.,3,false),Some(DashHit::SettingsPage(4)));assert_eq!(dashboard_hit(650.,30.,4,false),Some(DashHit::SettingsPage(5)));assert_eq!(dashboard_hit(700.,600.,0,false),Some(DashHit::ManageUsage));assert_ne!(dashboard_hit(700.,600.,3,false),Some(DashHit::ManageUsage));assert_eq!(dashboard_hit(163.,120.,4,false),None);}
 }
 #[cfg(test)]mod settings_hits{use super::*;#[test]fn settings_controls_and_gaps(){for c in CONTROLS{assert_eq!(dashboard_hit(c.x+1.,c.y+1.,3,false),Some(DashHit::Preference(c.cmd)));}assert_eq!(settings_hit(163.,120.),None);assert_eq!(settings_hit(30.,20.),Some(DashHit::Back));assert_eq!(dashboard_hit(50.,120.,0,false),None);}}
 
