@@ -83,7 +83,22 @@ def main():
         with urllib.request.urlopen(request, timeout=20) as response:
             response.read()
     next_due = {}
+    def heartbeat():
+        topic = config.get("heartbeat_topic")
+        if not topic:
+            return
+        req = urllib.request.Request(config.get("ntfy_server", "https://ntfy.sh").rstrip("/") + "/" + topic,
+                                     data=b"QuotaHub service online")
+        try:
+            with urllib.request.urlopen(req, timeout=15):
+                pass
+        except Exception as error:
+            print("Heartbeat failed:", type(error).__name__, flush=True)
+
     while True:
+        if time.monotonic() >= next_due.get("heartbeat", 0):
+            heartbeat()
+            next_due["heartbeat"] = time.monotonic() + 300
         for index, feed in enumerate(config["feeds"]):
             if time.monotonic() < next_due.get(index, 0):
                 continue

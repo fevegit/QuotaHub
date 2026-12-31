@@ -10,6 +10,8 @@ pub struct Config {
     pub public_feed: bool,
     pub sounds: [Option<String>;2],
     pub topics: [Option<String>;2],
+    pub heartbeat_topic: Option<String>,
+    pub disabled: [bool;2],
 }
 impl Config {
     pub fn load()->Self { root().and_then(|p|read_json(&p.join("reset-alerts.json"))).unwrap_or_default() }
@@ -82,4 +84,73 @@ pub fn status_messages(data:&[u8],provider:usize)->Vec<Message> {
         assert_eq!(status_messages(a,0).len(),1);
         assert!(status_messages(a,1).is_empty());
     }
+}
+
+#[derive(Default,Clone,Serialize,Deserialize)]
+pub struct Entry {
+    pub provider: usize,
+    pub message: String,
+    pub observed: i64,
+}
+impl Entry {
+    pub fn url(&self)->Option<&str> {
+        self.message.split_whitespace().find(|s| s.starts_with("https://") &&
+            ["https://openai.com/","https://www.anthropic.com/","https://community.openai.com/","https://x.com/thsottiaux/","https://twitter.com/thsottiaux/","https://status.openai.com/","https://status.claude.com/"].iter().any(|p|s.starts_with(p)))
+    }
+    pub fn announced_at(&self)->Option<i64> {
+        if !self.message.to_lowercase().contains("announced") && !self.message.to_lowercase().contains("scheduled") {return None;}
+        self.message.split_whitespace().filter_map(|s|chrono::DateTime::parse_from_rfc3339(s.trim_matches([',',';','(',')'])).ok().map(|d|d.timestamp())).min()
+    }
+}
+#[derive(Default,Clone)]
+pub struct View {
+    pub checked: Option<i64>,
+    pub connected: bool,
+    pub heartbeat: Option<i64>,
+    pub entries: Vec<Entry>,
+    pub page: usize,
+}
+thread_local! {
+    static VIEW:std::cell::RefCell<View> = std::cell::RefCell::new(View {
+        entries:root().and_then(|p|read_json(&p.join("reset-history.json"))).unwrap_or_default(),
+        ..Default::default()
+    });
+}
+pub fn view()->View { VIEW.with(|v|v.borrow().clone()) }
+pub fn checked(connected:bool,heartbeat:Option<i64>,batches:&[(usize,Vec<Message>)]) {
+    VIEW.with(|v|{
+        let mut v=v.borrow_mut();
+        let now=chrono::Utc::now().timestamp();
+        v.checked=Some(now);v.connected=connected;v.heartbeat=heartbeat;
+        let mut changed=false;
+        for (provider, messages) in batches {
+            for m in messages {
+                if let Some(text)=&m.message {
+                    if !v.entries.iter().any(|e|e.provider==*provider && e.message==*text) {
+                        v.entries.push(Entry{provider:*provider,message:text.clone(),observed:now});changed=true;
+                    }
+                }
+            }
+        }
+        if changed {
+            if v.entries.len()>100 {let n=v.entries.len()-100;v.entries.drain(..n);}
+            if let Some(p)=root(){let _=write_json(&p.join("reset-history.json"),&v.entries);}
+        }
+    });
+}
+#[cfg(test)] mod entry_tests {
+ use super::*;
+ #[test] fn only_trusted_links_and_explicit_dates(){
+  let mut e=Entry{message:"announced 2030-01-01T12:00:00Z https://x.com/thsottiaux/status/123".into(),..Default::default()};
+  assert!(e.url().is_some());assert!(e.announced_at().is_some());
+  e.message="https://evil.example/".into();assert!(e.url().is_none());assert!(e.announced_at().is_none());
+ }
+}
+
+pub fn history_page(delta:i32) {
+    VIEW.with(|v|{
+        let mut v=v.borrow_mut();
+        let max=v.entries.len().saturating_sub(1)/3;
+        v.page=(v.page as i32+delta).clamp(0,max as i32) as usize;
+    });
 }

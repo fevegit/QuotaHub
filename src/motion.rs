@@ -218,4 +218,11 @@ pub const RESET_CONTROLS:&[SettingControl]=&[
  SettingControl{cmd:205,label:"Test Claude",x:226.,y:264.,w:170.},
  SettingControl{cmd:207,label:"Public status feeds",x:444.,y:220.,w:250.},
  SettingControl{cmd:206,label:"Import relay config",x:444.,y:112.,w:250.},
+ SettingControl{cmd:208,label:"OpenAI alerts",x:44.,y:310.,w:170.},
+ SettingControl{cmd:209,label:"Claude alerts",x:226.,y:310.,w:170.},
+ SettingControl{cmd:210,label:"Latest source",x:444.,y:530.,w:110.},
+ SettingControl{cmd:211,label:"Previous",x:562.,y:530.,w:110.},
+ SettingControl{cmd:212,label:"Earlier",x:680.,y:530.,w:110.},
+ SettingControl{cmd:213,label:"Older",x:444.,y:485.,w:110.},
+ SettingControl{cmd:214,label:"Newer",x:562.,y:485.,w:110.},
 ];

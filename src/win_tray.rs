@@ -51,7 +51,7 @@ fn backoff_secs(provider: Provider, failures: u32) -> u64 {
 struct App {
     reset_config: quotahub::reset_alerts::Config,
     reset_next: Instant,
-    reset_pending: Option<Receiver<Vec<(usize,Vec<quotahub::reset_alerts::Message>)>>>,
+    reset_pending: Option<Receiver<(Vec<(usize,Vec<quotahub::reset_alerts::Message>)>,bool,Option<i64>)>>,
     reset_seen: quotahub::reset_alerts::Seen,
     reminder_sent: [Option<i64>;2],
     exe: Option<PathBuf>,
@@ -262,12 +262,15 @@ impl App {
         use quotahub::reset_alerts::{messages,valid_topic};
 
         if let Some(result)=self.reset_pending.as_ref().and_then(|r| match r.try_recv() {
-            Ok(v)=>Some(v),Err(TryRecvError::Disconnected)=>Some(Vec::new()),Err(TryRecvError::Empty)=>None
+            Ok(v)=>Some(v),Err(TryRecvError::Disconnected)=>Some((Vec::new(),false,None)),Err(TryRecvError::Empty)=>None
         }) {
             self.reset_pending=None;
+            let (result,connected,heartbeat)=result;
+            quotahub::reset_alerts::checked(connected,heartbeat,&result);
+            self.update_panel();
             for (provider, batch) in result {
                 for message in self.reset_seen.accept(provider,batch) {
-                    if self.reset_config.enabled {
+                    if self.reset_config.enabled && !self.reset_config.disabled[provider] {
                         self.reset_balloon(hwnd,provider,message.message.as_deref().unwrap_or("Reset announcement"));
                     }
                 }
@@ -296,6 +299,8 @@ impl App {
         self.reset_pending=Some(rx);
         std::thread::spawn(move||{
             let mut batches=Vec::new();
+            let mut connected=false;
+            let mut heartbeat=None;
             if cfg.public_feed {
                 for i in 0..2 {
                     if let Ok(data)=quotahub::update::public_status(i) {
@@ -306,7 +311,15 @@ impl App {
             for (i,topic) in cfg.topics.iter().enumerate() {
                 if let Some(topic)=topic.as_deref().filter(|s|valid_topic(s)) {
                     let url=format!("https://ntfy.sh/{topic}/json?poll=1&since=all");
-                    if let Ok(data)=quotahub::update::reset_feed_get(&url) {batches.push((i,messages(&data)));}
+                    if let Ok(data)=quotahub::update::reset_feed_get(&url) {connected=true;batches.push((i,messages(&data)));}
+                }
+            }
+            if let Some(topic)=cfg.heartbeat_topic.as_deref().filter(|s|valid_topic(s)) {
+                let url=format!("https://ntfy.sh/{topic}/json?poll=1&since=15m");
+                if let Ok(data)=quotahub::update::reset_feed_get(&url) {
+                    heartbeat=String::from_utf8_lossy(&data).lines().filter_map(|line|
+                        serde_json::from_str::<serde_json::Value>(line).ok()).filter(|v|v["event"]=="message")
+                        .filter_map(|v|v["time"].as_i64()).max();
                 }
             }
             let mut merged=[Vec::new(),Vec::new()];
@@ -316,7 +329,7 @@ impl App {
                 }
                 merged[provider].extend(messages);
             }
-            let _=tx.send(merged.into_iter().enumerate().map(|(i,m)|(i,m)).collect());
+            let _=tx.send((merged.into_iter().enumerate().map(|(i,m)|(i,m)).collect(),connected,heartbeat));
         });
     }
     fn reset_balloon(&mut self,hwnd:HWND,provider:usize,message:&str) {
@@ -333,10 +346,20 @@ impl App {
     fn end_notify(&mut self,hwnd:HWND){unsafe{let _=KillTimer(Some(hwnd),NOTIFY_TIMER);let _=Shell_NotifyIconW(NIM_DELETE,&data(hwnd,NOTIFY_UID));if let Some(icon)=self.notify_icon.take(){let _=DestroyIcon(icon);}}}
     fn notify(&mut self,hwnd:HWND,notices:&[Notice]){if notices.is_empty(){return;}let mut warning=false;let mut text=Vec::new();for n in notices{match *n{Notice::Low(i,v)=>{warning=true;text.push(format!("{}: {v}% {}",tr(if i==0{"5-hour limit"}else{"Weekly limit"}),tr("remaining")));},Notice::Renewed(i)=>text.push(format!("{} · {}",tr(if i==0{"5-hour limit"}else{"Weekly limit"}),tr("renewed")))}}let level=notices.iter().filter_map(|n|if let Notice::Low(_,v)=n{Some(*v)}else{None}).min().unwrap_or(100);let flags:NOTIFY_ICON_INFOTIP_FLAGS=if warning{NIIF_WARNING}else{NIIF_INFO};let Some(icon)=icons::number_icon(&level.to_string(),icons::rgb(100,180,240),level,24,self.light)else{return;};self.end_notify(hwnd);let mut d=data(hwnd,NOTIFY_UID);d.uFlags=NIF_ICON|NIF_MESSAGE|NIF_TIP|NIF_INFO;d.uCallbackMessage=WM_TRAY;d.hIcon=icon;d.dwInfoFlags=flags;icons::fill_wide(&mut d.szTip,"QuotaHub");icons::fill_wide(&mut d.szInfoTitle,&format!("QuotaHub · {}",self.settings.provider.name()));icons::fill_wide(&mut d.szInfo,&text.join("\n"));unsafe{if Shell_NotifyIconW(NIM_ADD,&d).as_bool(){self.notify_icon=Some(icon);SetTimer(Some(hwnd),NOTIFY_TIMER,60000,None);}else{let _=DestroyIcon(icon);}}}
     fn change_setting(&mut self,hwnd:HWND,cmd:u32){
-    if (200..=207).contains(&cmd) {
+    if (200..=214).contains(&cmd) {
         use quotahub::reset_alerts::Config;
         let mut cfg=Config::load();
         match cmd {
+            208|209=>cfg.disabled[(cmd-208)as usize]=!cfg.disabled[(cmd-208)as usize],
+            213|214=>{quotahub::reset_alerts::history_page(if cmd==213{1}else{-1});self.update_panel();return;},
+            210..=212=>{
+                let v=quotahub::reset_alerts::view();
+                if let Some(url)=v.entries.iter().rev().nth(v.page*3+(cmd-210)as usize).and_then(|e|e.url()) {
+                    let wide:Vec<u16>=url.encode_utf16().chain(Some(0)).collect();
+                    unsafe {let _=windows::Win32::UI::Shell::ShellExecuteW(Some(hwnd),w!("open"),windows::core::PCWSTR(wide.as_ptr()),None,None,SW_SHOWNORMAL);}
+                }
+                return;
+            }
             207=>cfg.public_feed=!cfg.public_feed,
             200=>cfg.enabled=!cfg.enabled,
             201=>cfg.reminders=!cfg.reminders,
