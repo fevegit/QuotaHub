@@ -94,6 +94,9 @@ pub struct Entry {
     pub message: String,
     pub observed: i64,
 }
+pub fn local_datetime(timestamp:i64)->Option<String> {
+    chrono::DateTime::from_timestamp(timestamp,0).map(|d|d.with_timezone(&chrono::Local).format("%d/%m/%Y · %H:%M").to_string())
+}
 impl Entry {
     pub fn is_test(&self)->bool {
         let s=self.message.to_lowercase();
@@ -237,4 +240,13 @@ pub fn scale_wav(mut wav:Vec<u8>,volume:u8)->Option<Vec<u8>> {
   let out=scale_wav(w.clone(),65).unwrap();assert_eq!(&out[out.len()-2..],&6500i16.to_le_bytes());
   assert!(scale_wav(vec![0;12],65).is_none());
  }
+}
+
+#[cfg(test)] mod local_format_tests {
+    #[test] fn local_format_has_only_date_and_minutes() {
+        let s=super::local_datetime(1893499200).unwrap();
+        assert_eq!(s.chars().count(),18);
+        assert_eq!(&s[10..14]," · ");
+        assert!(super::local_datetime(i64::MAX).is_none());
+    }
 }

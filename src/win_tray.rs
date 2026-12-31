@@ -495,7 +495,17 @@ fn menu(hwnd: HWND) {
     }
 }
 
+fn install_toast_icons() {
+    let Some(root)=quotahub::settings::root() else{return};
+    let dir=root.join("icons");
+    if std::fs::create_dir_all(&dir).is_err(){return;}
+    for (name,bytes) in [("openai.png",include_bytes!("../res/reset-openai.png").as_slice()),("claude.png",include_bytes!("../res/reset-claude.png").as_slice())] {
+        let path=dir.join(name);
+        if std::fs::read(&path).ok().as_deref()!=Some(bytes) {let _=std::fs::write(path,bytes);}
+    }
+}
 fn register_toasts() {
+    install_toast_icons();
     unsafe { let _=windows::Win32::System::WinRT::RoInitialize(windows::Win32::System::WinRT::RO_INIT_MULTITHREADED); }
     use windows::Win32::System::Registry::*;
     use windows::core::PCWSTR;
@@ -519,7 +529,7 @@ fn reset_toast(provider:usize,message:&str,url:Option<&str>,at:Option<i64>)->win
         else if at.is_some() {if spanish{"Fecha confirmada"}else{"Date confirmed"}}
         else {if spanish{"Nuevo anuncio"}else{"New announcement"}};
     let title=format!("{} - {state}{}",if provider==0{"Codex"}else{"Claude"},if message.starts_with("SIMULATION"){" [TEST]"}else{""});
-    let date=at.and_then(|t|chrono::DateTime::from_timestamp(t,0)).map(|d|d.with_timezone(&chrono::Local).format("%d/%m/%Y - %H:%M %Z").to_string());
+    let date=at.and_then(quotahub::reset_alerts::local_datetime);
     let remaining=at.and_then(|t|t.checked_sub(chrono::Utc::now().timestamp())).filter(|s|*s>0).map(|s|format!("{} {}h {}m",if spanish{"Tiempo restante"}else{"Time remaining"},s/3600,(s%3600)/60));
     let description=message.lines().find(|line|!line.starts_with("https://")).unwrap_or("");
     let icon=std::env::var_os("LOCALAPPDATA").map(|p|std::path::PathBuf::from(p).join("QuotaHub").join("icons").join(if provider==0{"openai.png"}else{"claude.png"})).filter(|p|p.is_file()).map(|p|format!(r#"<image placement="appLogoOverride" src="file:///{}" />"#,escape(&p.to_string_lossy().replace('\\',"/").replace(' ',"%20")))).unwrap_or_default();
@@ -715,9 +725,20 @@ pub fn run() {
 #[cfg(test)] mod toast_visual_tests {
     use super::*;
     #[test]
+    #[ignore = "Displays two native Windows test notifications"]
+    fn confirmed_dates() {
+        unsafe {let _=windows::Win32::System::WinRT::RoInitialize(windows::Win32::System::WinRT::RO_INIT_MULTITHREADED);}
+        install_toast_icons();
+        let at=chrono::Utc::now().timestamp()+19800;
+        for provider in 0..2 {
+            reset_toast(provider,"SIMULATION confirmed date",Some(if provider==0{"https://openai.com/"}else{"https://www.anthropic.com/"}),Some(at)).unwrap();
+        }
+    }
+    #[test]
     #[ignore = "Displays native Windows test notifications"]
     fn visual_states() {
         unsafe {let _=windows::Win32::System::WinRT::RoInitialize(windows::Win32::System::WinRT::RO_INIT_MULTITHREADED);}
+        install_toast_icons();
         let at=chrono::Utc::now().timestamp()+19800;
         for provider in 0..2 {
             for (state,date) in [("SIMULATION new announcement",None),("SIMULATION date confirmed",Some(at)),("SIMULATION rescheduled",Some(at+3600)),("SIMULATION reported announcement",None),("SIMULATION applied:",None)] {

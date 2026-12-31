@@ -148,7 +148,7 @@ fn settings_page(c:&mut Draw,d:&Data,tab:usize){let t=c.t;let a=d.settings;let l
    c.tx(&name,44.+i as f32*182.,188.,170.,24.,12.,400,t.dim);
   }
   let v=quotahub::reset_alerts::view();
-  let local=|n:i64| chrono::DateTime::from_timestamp(n,0).map(|d|d.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M:%S").to_string()).unwrap_or_default();
+  let local=|n:i64| quotahub::reset_alerts::local_datetime(n).unwrap_or_default();
   let heartbeat=v.heartbeat.map(|t|chrono::Utc::now().timestamp().saturating_sub(t)<=900).unwrap_or(false);
   for (i,y) in [365.,435.].into_iter().enumerate() {
    let volume=cfg.volume(i);
