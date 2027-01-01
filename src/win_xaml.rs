@@ -138,7 +138,7 @@ fn render(k:FrameKey,p:&Paint,pose:SurfacePose)->(Vec<u32>,u32,u32,[Rect;2]){
     let mut cv=Canvas{w:width,h:height,px:vec![0x0100_0000;(width*height)as usize]};
     for (slot,r) in rects.iter().enumerate(){let i=order[slot];let level=k.levels[i];let (a,b)=&p.masks[slot];let x=pose.x[i];
       let y=|h:i32|r.top+(r.bottom-r.top-h)/2;
-      let color=match(level,k.light){(v,true) if v>=0&&v<=k.thresholds[i]=>icons::rgb(196,30,40),(v,false) if v>=0&&v<=k.thresholds[i]=>icons::rgb(255,90,90),_=>fg};
+      let color=if level>=0{crate::win_card::level_color(level,k.light,k.thresholds[i])}else{fg};
       cv.draw(a,x,y(a.h),if k.icons[i]{fg}else{dim},255);cv.draw(b,x+a.w+gap,y(b.h),color,255);
     }
     // Same composition order as BatteryHub::hover_pixels: content over a separate plate.
@@ -151,8 +151,23 @@ fn render(k:FrameKey,p:&Paint,pose:SurfacePose)->(Vec<u32>,u32,u32,[Rect;2]){
     (cv.px,width as u32,height as u32,rects)
 }
 
+/// Render the exact taskbar widget pipeline for a Settings preview.
+pub(crate) fn preview_frame(settings:quotahub::settings::Settings,values:[[i32;2];2],levels:[i32;2],indicator:[bool;2],light:bool,dpi:u32)->(Vec<u32>,i32,i32){
+ let dpi=dpi.clamp(96,480);
+ let key=FrameKey{providers:Some(values),modes:settings.widget_modes,indicator,levels,light,dpi,height:scale(40,dpi),used:[settings.used_for(0),settings.used_for(1)],icons:[settings.icons_for(0),settings.icons_for(1)],thresholds:[settings.threshold_for(0),settings.threshold_for(1)],layout:settings.layout,hover:None};
+ let paint=prepare(key);let (pixels,width,height,_)=render(key,&paint,paint.pose(key));
+ (pixels,width as i32,height as i32)
+}
+
 #[cfg(test)] mod widget_tests {
  use super::*;
+ #[test] fn settings_preview_uses_the_native_surface_renderer(){
+  let settings=quotahub::settings::Settings{provider_widget:true,widget_visible:[true;2],widget_modes:[3,3],..Default::default()};
+  for layout in [quotahub::layout::Layout::default(),quotahub::layout::Layout{vertical:true,..Default::default()},quotahub::layout::Layout{individual:true,..Default::default()}]{
+   let settings=quotahub::settings::Settings{layout,..settings};let (pixels,width,height)=preview_frame(settings,[[75,52],[31,84]],[52,31],[false;2],false,96);
+   assert_eq!(height,40);assert!(width>0);assert_eq!(pixels.len(),(width*height)as usize);assert!(pixels.iter().any(|pixel|pixel>>24>1));
+  }
+ }
  #[test] fn render_provider_modes(){
   let dir=std::env::var_os("QUOTAHUB_RENDER_DIR").map(std::path::PathBuf::from);
   if let Some(d)=&dir {std::fs::create_dir_all(d).unwrap();}

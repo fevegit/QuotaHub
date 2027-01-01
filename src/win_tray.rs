@@ -556,6 +556,7 @@ const CONTEXT_MENU_ITEMS:[(u32,&str,char);5]=[
     (66,"Settings",crate::win_menu::glyph::SETTINGS),
     (3,"Exit QuotaHub",crate::win_menu::glyph::EXIT),
 ];
+fn context_settings_page(id:u32)->Option<usize>{match id{66=>Some(3),69=>Some(6),_=>None}}
 fn menu(hwnd: HWND) {
     use crate::win_menu as m;
     unsafe {
@@ -581,8 +582,7 @@ fn menu(hwnd: HWND) {
             1=>show_panel(hwnd),
             2=>with_app(|a|{a.next=Instant::now();a.tick(hwnd);}),
             3=>{let _=DestroyWindow(hwnd);},
-            66=>{crate::win_panel::show_settings(hwnd);with_app(|a|a.update_panel());},
-            69=>{crate::win_panel::show_settings_page(hwnd,6);with_app(|a|a.update_panel());},
+            66|69=>{if let Some(page)=context_settings_page(cmd.0 as u32){crate::win_panel::show_settings_page(hwnd,page);with_app(|a|a.update_panel());}},
             _=>{}
         }
     }
@@ -863,5 +863,10 @@ pub fn run() {
  #[test] fn root_menu_has_only_the_five_primary_actions(){
   assert_eq!(CONTEXT_MENU_ITEMS.map(|(_,label,_)|label),["Dashboard","Refresh quotas","Reset Alerts","Settings","Exit QuotaHub"]);
   assert_eq!(CONTEXT_MENU_ITEMS.map(|(id,_,_)|id),[1,2,69,66,3]);
+ }
+ #[test] fn settings_actions_open_their_named_pages_and_remain_in_sidebar(){
+  assert_eq!(context_settings_page(66),Some(3));assert_eq!(context_settings_page(69),Some(6));
+  assert_eq!(quotahub::motion::settings_page_hit(40.,90.,3),Some(quotahub::motion::DashHit::SettingsPage(3)));
+  assert_eq!(quotahub::motion::settings_page_hit(40.,370.,3),Some(quotahub::motion::DashHit::SettingsPage(6)));
  }
 }

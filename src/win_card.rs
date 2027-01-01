@@ -3,7 +3,7 @@
 #![allow(dead_code)]
 use std::{ffi::c_void,rc::Rc};
 use windows::Win32::{Foundation::{COLORREF,HWND,POINT,SIZE},Graphics::Gdi::*,UI::WindowsAndMessaging::*};
-use crate::{ui::{split,rgb},cardfx::{CardContent,CardBg,Layer,BlurScratch,compose_card}};
+use crate::{ui::{split,rgb},gui::{self,Theme},cardfx::{CardContent,CardBg,Layer,BlurScratch,compose_card}};
 use quotahub::{history::Point,model::Window,i18n::{current,tr,Language}};
 pub const WIDTH:f32=quotahub::motion::CARD_WIDTH;
 pub const HEIGHT:f32=quotahub::motion::CARD_HEIGHT;
@@ -377,15 +377,16 @@ impl CardFonts {
     fn clear(&mut self){unsafe{for f in [self.icon,self.name,self.value,self.big,self.small]{if !f.0.is_null(){let _=DeleteObject(HGDIOBJ(f.0));}}}self.icon=HFONT::default();self.name=HFONT::default();self.value=HFONT::default();self.big=HFONT::default();self.small=HFONT::default();self.dpi=0;}
 }
 impl Drop for CardFonts{fn drop(&mut self){self.clear();}}
-pub fn colors(light:bool)->(COLORREF,COLORREF){if light{(rgb(249,249,249),rgb(214,214,214))}else{(rgb(44,44,44),rgb(70,70,70))}}
+fn theme(light:bool)->Theme{if light{Theme::light()}else{Theme::dark()}}
+pub fn colors(light:bool)->(COLORREF,COLORREF){let t=theme(light);(t.card,t.stroke)}
 fn local(t:i64,fmt:&str)->String{use chrono::{Local,TimeZone};Local.timestamp_opt(t,0).single().map(|v|v.format(fmt).to_string()).unwrap_or_else(||"Unavailable".into())}
-fn low(light:bool)->COLORREF{if light{rgb(196,30,40)}else{rgb(255,90,90)}}
-fn level_color(v:i32,light:bool,threshold:i32)->COLORREF{if v<=threshold{low(light)}else if light{rgb(16,124,16)}else{rgb(108,203,95)}}
+fn low(light:bool)->COLORREF{theme(light).red}
+pub(crate) fn level_color(v:i32,light:bool,threshold:i32)->COLORREF{let t=theme(light);if v<=threshold{t.red}else{t.green}}
 // Same padding, row offsets, chart lane height, label margins, fonts and color values as render_card.
 // A quota has a known reset timestamp; chart guides never create measured history.
 pub fn content(f:&mut CardFonts,s:f32,light:bool,i:usize,wnd:Option<&Window>,countdown:&str,points:&[Point],scrub:Option<i32>,threshold:i32,forecast_allowed:bool)->Rc<CardContent>{
- f.ensure(s);let px=|v:f32|(v*s).round()as i32;let w=px(WIDTH);let h=px(HEIGHT);let pad=px(16.);let x1=w-pad;
- let fg=if light{rgb(0,0,0)}else{rgb(255,255,255)};let dim=if light{rgb(96,96,96)}else{rgb(170,170,170)};let track=if light{rgb(214,214,214)}else{rgb(80,80,80)};let grid=if light{rgb(200,200,200)}else{rgb(84,84,84)};
+ f.ensure(s);let px=|v:f32|(v*s).round()as i32;let w=px(WIDTH);let h=px(HEIGHT);let pad=px(16.);let x1=w-pad;let t=theme(light);
+ let fg=t.text;let dim=t.dim;let track=t.track;let grid=gui::mix(t.card,t.stroke,0.55);
  let mut cv=Canvas{w,h,px:vec![0;(w*h)as usize]};let mut y=pad;
  let label=if i==0{"5-hour limit"}else{"Weekly limit"};let glyph=quotahub::motion::QUOTA_ICONS[i];
  cv.draw(&mask(glyph,f.icon,light),pad,y+px(2.),fg,255);cv.draw(&mask(tr(label),f.name,light),pad+px(26.),y,fg,255);y+=px(34.);
@@ -428,6 +429,10 @@ fn hover_snapshot<'a>(providers:&'a [Option<quotahub::model::Snapshot>;2],i:usiz
 fn hover_reset<'a>(entries:&'a [quotahub::reset_alerts::Entry],i:usize,now:i64)->Option<&'a quotahub::reset_alerts::Entry>{
  entries.iter().rev().find(|e|e.provider==i&&!e.is_test()&&(upcoming(e,now)||e.is_local_account_event()||e.is_public_application()))
 }
+pub(crate) fn reset_context(e:&quotahub::reset_alerts::Entry)->&'static str{
+ if e.is_local_account_event(){"Account · Applied"}else if e.is_public_application(){"Public feed · Applied"}else if e.is_announcement(){"Public announcement"}else{"Reset update"}
+}
+const HISTORY_SPAN:i64=7*86400;
 pub fn unified_height(providers:&[Option<quotahub::model::Snapshot>;2],points:&[std::sync::Arc<Vec<Point>>;2],settings:quotahub::settings::Settings)->f32{
  let now=chrono::Utc::now().timestamp();let max_age=settings.interval_secs.max(300)as i64*3;
  let view=if settings.hover_resets{Some(quotahub::reset_alerts::view())}else{None};
@@ -438,23 +443,21 @@ pub fn unified_height(providers:&[Option<quotahub::model::Snapshot>;2],points:&[
   let windows=snap.is_some_and(|p|p.five_hour.is_some()||p.weekly.is_some());
   let credits=snap.is_some_and(|p|p.available_reset_credits.is_some());
   let reset=view.as_ref().and_then(|v|hover_reset(&v.entries,i,now)).is_some();
-  let history=settings.hover_graphs&&points[i].last().is_some_and(|p|now.saturating_sub(p.at)<=18000&&p.remaining.iter().any(Option::is_some));
+  let history=settings.hover_graphs&&!quotahub::chart::steps(&points[i],1,now-HISTORY_SPAN,now).is_empty();
   if !(snap.is_some()||reset){continue;}
-  if sections>0{height+=9.;}sections+=1;
+  if sections>0{height+=7.;}sections+=1;
   height+=23.;
   if windows { for w in [snap.and_then(|p|p.five_hour.as_ref()),snap.and_then(|p|p.weekly.as_ref())].into_iter().flatten(){height+=if w.reset_at_unix.is_some(){43.}else{29.};} }
   if credits{height+=18.;}
-  if reset{height+=18.;if view.as_ref().and_then(|v|hover_reset(&v.entries,i,now)).and_then(|e|if e.is_local_account_event(){Some(e.observed)}else{e.announced_at()}).is_some(){height+=13.;}}
-  if history{height+=29.;}
+  if reset{height+=18.;if view.as_ref().and_then(|v|hover_reset(&v.entries,i,now)).and_then(|e|if e.is_local_account_event()||e.is_public_application(){Some(e.observed)}else{e.announced_at()}).is_some(){height+=13.;}}
+  if history{height+=44.;}
  }
  if sections==0{0.}else{height+14.}
 }
 pub fn unified(f:&mut CardFonts,s:f32,light:bool,providers:&[Option<quotahub::model::Snapshot>;2],points:&[std::sync::Arc<Vec<Point>>;2],settings:quotahub::settings::Settings)->Rc<CardContent>{
  f.ensure(s);let px=|v:f32|(v*s).round() as i32;
  let w=px(WIDTH);let h=px(unified_height(providers,points,settings).max(1.));let pad=px(14.);
- let fg=if light{rgb(0,0,0)}else{rgb(255,255,255)};
- let dim=if light{rgb(96,96,96)}else{rgb(170,170,170)};
- let blue=if light{rgb(0,103,192)}else{rgb(108,203,95)};
+ let t=theme(light);let fg=t.text;let dim=t.dim;let accent=t.green;
  let mut cv=Canvas{w,h,px:vec![0;(w*h) as usize]};
  let mut y=pad;let now=chrono::Utc::now().timestamp();let max_age=settings.interval_secs.max(300)as i64*3;
  let view=if settings.hover_resets{Some(quotahub::reset_alerts::view())}else{None};let mut shown=0;
@@ -463,7 +466,7 @@ pub fn unified(f:&mut CardFonts,s:f32,light:bool,providers:&[Option<quotahub::mo
   let snap=hover_snapshot(providers,i,now,max_age);
   let reset=view.as_ref().and_then(|v|hover_reset(&v.entries,i,now));
   if snap.is_none()&&reset.is_none(){continue;}
-  if shown>0{y+=px(9.);cv.line(pad,y,w-pad,y,1,if light{rgb(214,214,214)}else{rgb(70,70,70)});y+=px(8.);}shown+=1;
+  if shown>0{y+=px(3.);cv.line(pad,y,w-pad,y,px(1.),t.stroke);y+=px(3.);}shown+=1;
   let name=if i==0{"Codex"}else{"Claude"};
   cv.draw(&logo_mask(i,px(18.)),pad,y,fg,255);
   cv.draw(&mask(name,f.name,light),pad+px(25.),y,fg,255);y+=px(23.);
@@ -478,11 +481,18 @@ pub fn unified(f:&mut CardFonts,s:f32,light:bool,providers:&[Option<quotahub::mo
     }else{y+=px(29.);}
   }}
   if let Some(credits)=snap.and_then(|p|p.available_reset_credits){let label=mask(tr("Banked resets"),f.small,light);cv.draw(&label,pad,y,dim,255);let value=mask(&credits.to_string(),f.name,light);cv.draw(&value,w-pad-value.w,y,fg,255);y+=px(18.);}
-  if let Some(e)=reset{let local_event=e.is_local_account_event();let applied=e.is_public_application();let status=tr(if local_event{"Applied in your account"}else if applied{"Applied publicly"}else if e.announced_at().is_some(){"Reset confirmed"}else{"Reset announced"});cv.draw(&mask(status,f.small,light),pad,y,fg,255);y+=px(14.);
-    if let Some(at)=if local_event{Some(e.observed)}else{e.announced_at()}{let date=quotahub::reset_alerts::local_datetime(at).unwrap_or_default();cv.draw(&mask(&date,f.small,light),pad,y,dim,255);y+=px(13.);}
+  if let Some(e)=reset{let status=tr(reset_context(e));cv.draw(&mask(status,f.small,light),pad,y,fg,255);y+=px(14.);
+    let (at,label)=if e.is_local_account_event(){(Some(e.observed),"Detected")}else if e.is_public_application(){(Some(e.observed),"Seen in public feed")}else{(e.announced_at(),"Announced")};
+    if let Some(at)=at{let date=quotahub::reset_alerts::local_datetime(at).unwrap_or_default();let line=format!("{} · {date}",tr(label));cv.draw(&mask(&line,f.small,light),pad,y,dim,255);y+=px(13.);}
   }
-  if settings.hover_graphs{let start=now-18000;let steps=quotahub::chart::steps(&points[i],0,start,now);if !steps.is_empty(){let top=y+px(2.);let bottom=top+px(25.);let left=pad;let right=w-pad;let xx=|t:i64|left+((right-left)as i64*(t-start)/18000)as i32;let yy=|v:i32|bottom-(bottom-top)*v.clamp(0,100)/100;
-    for step in steps{cv.line(xx(step.start),yy(step.level),xx(step.end),yy(step.level),px(1.),blue);cv.line(xx(step.end),yy(step.level),xx(step.end),yy(step.end_level),px(1.),blue);}y=bottom+px(2.);
+  if settings.hover_graphs{let start=now-HISTORY_SPAN;let steps=quotahub::chart::steps(&points[i],1,start,now);if !steps.is_empty(){
+    cv.draw(&mask(tr("History · 7d"),f.small,light),pad,y,dim,255);
+    let top=y+px(15.);let bottom=top+px(27.);let left=pad;let right=w-pad;let xx=|at:i64|left+((right-left)as i64*(at-start)/HISTORY_SPAN).clamp(0,(right-left)as i64)as i32;let yy=|v:i32|bottom-(bottom-top)*v.clamp(0,100)/100;
+    cv.line(left,bottom,right,bottom,px(1.),gui::mix(t.card,t.stroke,0.65));
+    let area=gui::mix(t.card,accent,0.22);
+    for step in &steps{let(x0,x1)=(xx(step.start),xx(step.end));for x in x0..=x1{let level=step.level+(step.end_level-step.level)*i32::from(x==x1);cv.line(x,yy(level),x,bottom,1,area);}}
+    for step in &steps{cv.line(xx(step.start),yy(step.level),xx(step.end),yy(step.level),px(1.5).max(1),accent);if step.level!=step.end_level{cv.line(xx(step.end),yy(step.level),xx(step.end),yy(step.end_level),px(1.5).max(1),accent);}}
+    if let Some(step)=steps.last(){cv.disc(xx(step.end).min(right-px(2.)),yy(step.end_level),px(2.5).max(1),accent);}y=bottom+px(2.);
   }}
  }
  Rc::new(CardContent{sig:0,key:"unified".into(),w,h,px:cv.px,half:Default::default()})
@@ -515,6 +525,13 @@ impl Compositor {
 }
 #[cfg(test)] mod logo_mask_tests {
  use super::*;
+ #[test] fn hover_and_xaml_share_windows_theme_colors(){
+  for (light,expected) in [(false,Theme::dark()),(true,Theme::light())]{
+   assert_eq!(colors(light),(expected.card,expected.stroke));
+   assert_eq!(level_color(75,light,10),expected.green);
+   assert_eq!(level_color(5,light,10),expected.red);
+  }
+ }
  #[test] fn official_96px_marks_render_cleanly_at_widget_and_panel_sizes(){
   assert_eq!(include_bytes!("../res/reset-openai-mask.raw").len(),96*96);
   assert_eq!(include_bytes!("../res/reset-claude-mask.raw").len(),96*96);

@@ -333,6 +333,33 @@ impl Buffer {
         }
     }
 
+    /// Composite premultiplied BGRA pixels over this opaque drawing surface.
+    pub fn overlay_pixels(&mut self, x: i32, y: i32, width: i32, height: i32, pixels: &[u32]) {
+        if width <= 0 || height <= 0 || pixels.len() < (width as usize).saturating_mul(height as usize) {
+            return;
+        }
+        let left = x.max(0);
+        let top = y.max(0);
+        let right = (x + width).min(self.w);
+        let bottom = (y + height).min(self.h);
+        if left >= right || top >= bottom { return; }
+        let stride = self.w;
+        let dst = self.px();
+        for dy in top..bottom {
+            for dx in left..right {
+                let src = pixels[((dy-y) * width + dx-x) as usize];
+                let alpha = (src >> 24) & 0xFF;
+                if alpha == 0 { continue; }
+                let index = (dy * stride + dx) as usize;
+                if alpha == 255 { dst[index] = src; continue; }
+                let target = dst[index];
+                let inverse = 255-alpha;
+                let blend = |shift:u32| (((src>>shift)&0xFF)+(((target>>shift)&0xFF)*inverse+127)/255).min(255);
+                dst[index] = 0xFF00_0000 | blend(16)<<16 | blend(8)<<8 | blend(0);
+            }
+        }
+    }
+
     /// Filled rounded rectangle with anti-aliased corners, at opacity `alpha` (0..1).
     #[allow(clippy::too_many_arguments)]
     pub fn rrect(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32, c: COLORREF, alpha: f32) {

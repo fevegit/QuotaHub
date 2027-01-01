@@ -72,7 +72,7 @@ pub const HOVER_CONTROLS:&[SettingControl]=&[
  SettingControl{cmd:547,label:"Codex",x:44.,y:190.,w:170.},
  SettingControl{cmd:548,label:"Claude",x:226.,y:190.,w:170.},
  SettingControl{cmd:542,label:"History graphs",x:44.,y:268.,w:170.},
- SettingControl{cmd:543,label:"Extraordinary resets",x:226.,y:268.,w:170.}];
+ SettingControl{cmd:543,label:"Reset status",x:226.,y:268.,w:170.}];
 // These controls share the same command IDs as the per-counter context menu.
 pub const COUNTER_CONTROLS:&[SettingControl]=&[
  SettingControl{cmd:0,label:"Icon",x:44.,y:112.,w:115.},
