@@ -25,7 +25,13 @@ pub fn valid_topic(s:&str)->bool {
     s.len()>=32 && s.len()<=64 && s.bytes().all(|c|c.is_ascii_alphanumeric() || c==b'_' || c==b'-')
 }
 #[derive(Clone,Debug,Deserialize)]
-pub struct Message { pub id:String, pub event:String, pub message:Option<String> }
+#[serde(default)]
+pub struct Message { pub id:String, pub event:String, pub title:Option<String>, pub message:Option<String> }
+impl Default for Message { fn default()->Self { Self{id:String::new(),event:String::new(),title:None,message:None} } }
+impl Message {
+    pub fn is_local_account_event(&self)->bool { let s=self.title.as_deref().unwrap_or("").to_lowercase();s.contains("extraordinary reset applied")||s.contains("reset extraordinario aplicado")||s.contains("reinicio extraordinario aplicado") }
+    pub fn is_public_applied(&self)->bool { let s=self.title.as_deref().unwrap_or("").to_lowercase();s.contains("reset aplicado")||s.contains("reset applied")||s.contains("reset confirmado")||s.contains("reset confirmed")||s.contains("has been reset")||s.contains("have been reset")||s.contains("were reset") }
+}
 pub fn messages(data:&[u8])->Vec<Message> {
     String::from_utf8_lossy(data).lines().filter_map(|line|serde_json::from_str::<Message>(line).ok())
         .filter(|m|m.event=="message").collect()
@@ -76,7 +82,7 @@ pub fn status_messages(data:&[u8],provider:usize)->Vec<Message> {
         let quota=["usage limit","rate limit","quota"].iter().any(|w|text.contains(w));
         if !text.contains(product)||!explicit||!exceptional||!quota||
             ["rumor","rumour","not reset","might","could"].iter().any(|w|text.contains(w)){return None;}
-        Some(Message{id:format!("status:{id}"),event:"message".into(),message:Some(title.chars().take(180).collect())})
+        Some(Message{id:format!("status:{id}"),event:"message".into(),title:None,message:Some(title.chars().take(180).collect())})
     }).collect()
 }
 #[cfg(test)] mod status_tests {
@@ -98,6 +104,9 @@ pub fn local_datetime(timestamp:i64)->Option<String> {
     chrono::DateTime::from_timestamp(timestamp,0).map(|d|d.with_timezone(&chrono::Local).format("%d/%m/%Y · %H:%M").to_string())
 }
 impl Entry {
+    pub fn is_local_account_event(&self)->bool {let s=self.message.to_lowercase();s.contains("extraordinary reset applied")||s.contains("reinicio extraordinario aplicado")||s.contains("reset extraordinario aplicado")}
+    pub fn is_public_application(&self)->bool {let s=self.message.to_lowercase();!self.is_local_account_event()&&(s.contains("reset aplicado")||s.contains("reset applied")||s.contains("reset confirmado")||s.contains("reset confirmed")||s.contains("has been reset")||s.contains("have been reset")||s.contains("were reset"))}
+    pub fn is_announcement(&self)->bool {let s=self.message.to_lowercase();s.contains("announced")||s.contains("announcement")||s.contains("scheduled")||s.contains("anunciado")||s.contains("programado")||s.contains("will reset")||s.contains("will be reset")}
     pub fn is_test(&self)->bool {
         let s=self.message.to_lowercase();
         s.contains("simulacion") || s.contains("simulation") || s.contains("quota hub test") ||
@@ -110,7 +119,7 @@ impl Entry {
     }
     pub fn announced_at(&self)->Option<i64> {
         let text=self.message.to_lowercase();
-        if text.contains("applied:") || (!text.contains("announced") && !text.contains("announcement") && !text.contains("scheduled")) {return None;}
+        if text.contains("applied:") || text.contains("reset aplicado") || (!text.contains("announced") && !text.contains("announcement") && !text.contains("scheduled") && !text.contains("anunciado") && !text.contains("programado")) {return None;}
         self.message.split_whitespace().filter_map(|s|chrono::DateTime::parse_from_rfc3339(s.trim_matches([',',';','(',')'])).ok().map(|d|d.timestamp())).min()
     }
 }
@@ -151,12 +160,13 @@ pub fn checked(connected:bool,heartbeat:Option<i64>,batches:&[(usize,Vec<Message
         for (provider, messages) in batches {
             for m in messages {
                 if let Some(text)=&m.message {
+                    let text=m.title.as_deref().map(|title|format!("{title}\n{text}")).unwrap_or_else(||text.clone());
                     let entry=Entry{provider:*provider,message:text.clone(),observed:now};
                     if entry.is_test() {
                         if let Some(p)=root() {
                             let path=p.join("reset-test-history.json");
                             let mut tests:Vec<Entry>=read_json(&path).unwrap_or_default();
-                            if !tests.iter().any(|e|e.provider==*provider && e.message==*text) {
+                            if !tests.iter().any(|e|e.provider==*provider && e.message==text) {
                                 tests.push(entry);
                                 if tests.len()>100 {tests.remove(0);}
                                 let _=write_json(&path,&tests);
@@ -175,6 +185,17 @@ pub fn checked(connected:bool,heartbeat:Option<i64>,batches:&[(usize,Vec<Message
             if let Some(p)=root(){let _=write_json(&p.join("reset-history.json"),&v.entries);}
         }
     });
+}
+
+/// Adds a locally observed account event to the same bounded history as relay announcements.
+pub fn record_local(entry:Entry)->std::io::Result<()> {
+    VIEW.with(|v| {
+        let mut v=v.borrow_mut();
+        if v.entries.iter().any(|e|e.provider==entry.provider && e.message==entry.message) {return Ok(());}
+        v.entries.push(entry);
+        if v.entries.len()>100 {let n=v.entries.len()-100;v.entries.drain(..n);}
+        if let Some(p)=root() { write_json(&p.join("reset-history.json"),&v.entries) } else { Err(std::io::ErrorKind::NotFound.into()) }
+    })
 }
 #[cfg(test)] mod entry_tests {
  use super::*;
@@ -200,6 +221,17 @@ pub fn history_page(delta:i32) {
    assert!(Entry{message:text.into(),..Default::default()}.is_test());
   }
   assert!(!Entry{message:"Codex usage limits will reset".into(),..Default::default()}.is_test());
+ }
+}
+#[cfg(test)] mod relay_title_tests {
+ use super::*;
+ #[test] fn title_preserves_public_state_and_local_account_marker(){
+  let local=Message{title:Some("Codex — Reinicio extraordinario aplicado".into()),..Default::default()};
+  assert!(local.is_local_account_event());
+  let public=Message{title:Some("Codex · Reset aplicado".into()),..Default::default()};
+  assert!(public.is_public_applied());
+  let announced=Entry{message:"Codex · Reset anunciado\n2027-01-02T12:00:00Z".into(),..Default::default()};
+  assert!(announced.is_announcement());assert_eq!(announced.announced_at(),Some(1798891200));
  }
 }
 

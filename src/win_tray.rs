@@ -32,6 +32,17 @@ const NOTIFY_UID:u32=103;
 const NOTIFY_TIMER:usize=33;
 const WM_UPDATE_PREPARED:u32=WM_APP+31;
 const UIDS: [u32; 2] = [101, 102];
+fn instance_mutex_name() -> windows::core::HSTRING {
+    let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+    let default = std::env::var_os("USERPROFILE").map(PathBuf::from).map(|p| p.join("AppData/Local"));
+    if local.as_deref() == default.as_deref() {
+        return windows::core::HSTRING::from("Local\\QuotaHub.Tray.Preview");
+    }
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    local.unwrap_or_default().to_string_lossy().to_lowercase().hash(&mut hasher);
+    windows::core::HSTRING::from(format!("Local\\QuotaHub.Tray.Preview.{:016x}", hasher.finish()))
+}
 /// Claude refreshes on a fixed 5-minute cadence. Codex keeps the user's refresh interval.
 fn base_interval(settings: Settings) -> u64 {
     match settings.provider {
@@ -53,6 +64,7 @@ struct App {
     reset_next: Instant,
     reset_pending: Option<Receiver<(Vec<(usize,Vec<quotahub::reset_alerts::Message>)>,bool,Option<i64>)>>,
     reset_seen: quotahub::reset_alerts::Seen,
+    local_resets: quotahub::local_reset::Tracker,
     reminder_sent: [Option<i64>;2],
     exe: Option<PathBuf>,
     pending: Option<Receiver<Result<Snapshot, String>>>,
@@ -78,17 +90,38 @@ struct App {
     startup_pending: Option<Receiver<bool>>,
     startup_error: bool,
     parked: Slots<Parked>,
+    secondary_pending: Option<(Provider,Receiver<Result<Snapshot,String>>)>,
+    secondary_next: Instant,
 }
 impl App {
     fn new(taskbar_created: u32) -> Self {
         let settings=Settings::load();
         i18n::set(settings.language);
-        Self { reset_config:quotahub::reset_alerts::Config::load(), reset_next:Instant::now(), reset_pending:None, reset_seen:quotahub::reset_alerts::Seen::load(), reminder_sent:[None;2], exe: rpc::find_codex(), pending: None, snapshot: None, history: Default::default(), settings,scope:None,history_error:false,notify_icon:None,last_success: None, panel_updated: Instant::now(),
+        Self { reset_config:quotahub::reset_alerts::Config::load(), reset_next:Instant::now(), reset_pending:None, reset_seen:quotahub::reset_alerts::Seen::load(), local_resets:quotahub::local_reset::Tracker::load(), reminder_sent:[None;2], exe: rpc::find_codex(), pending: None, snapshot: None, history: Default::default(), settings,scope:None,history_error:false,notify_icon:None,last_success: None, panel_updated: Instant::now(),
             next: Instant::now(), failures: 0, poll_interval:base_interval(settings), sample_cadence:base_interval(settings), status: "Connecting...".into(), stale: false,
             taskbar_created, light: icons::taskbar_is_light(),
-            #[cfg(feature="experimental-xaml")] bridge: crate::win_xaml::Bridge::new(), xaml_ready:false, startup:crate::win_startup::Context::new(), startup_pending:None, startup_error:false, parked:Default::default() }
+            #[cfg(feature="experimental-xaml")] bridge: crate::win_xaml::Bridge::new(), xaml_ready:false, startup:crate::win_startup::Context::new(), startup_pending:None, startup_error:false, parked:Default::default(), secondary_pending:None, secondary_next:Instant::now() }
+    }
+    fn seed_design_preview(&mut self) {
+        let now=chrono::Utc::now().timestamp();
+        let sample=|provider:Provider,five:i32,weekly:i32,credits:Option<u64>| Snapshot{scope:Some(format!("preview-{}",provider.name().to_lowercase())),fetched_at_unix:now,plan:Some(if provider==Provider::Codex{"ChatGPT Plus"}else{"Claude Pro"}.into()),five_hour:Some(Window{used_percent:100-five,remaining_percent:five,duration_minutes:300,reset_at_unix:Some(now+4*3600)}),weekly:Some(Window{used_percent:100-weekly,remaining_percent:weekly,duration_minutes:10080,reset_at_unix:Some(now+5*86400)}),available_reset_credits:credits};
+        let variant=std::env::var("QUOTAHUB_PREVIEW_VARIANT").unwrap_or_default();
+        let mut settings=Settings{provider_widget:true,unified_hover:true,hover_graphs:true,hover_resets:true,widget_visible:[true;2],widget_modes:if variant=="complete"||variant=="vertical"{[3;2]}else{[0;2]},..Settings::default()};
+        if variant=="vertical"{settings.layout.set_grouped(true);}
+        self.settings=settings;
+        let codex=sample(Provider::Codex,75,52,Some(2));self.snapshot=Some(codex.clone());self.scope=codex.scope.clone();self.status="Connected".into();self.last_success=Some(Instant::now());
+        // A full week of five-minute synthetic readings gives previews realistic
+        // connected charts without touching the user's history or providers.
+        for step in (0i64..=7*24*12).rev(){let age=step*300;let remaining=(52.0+age as f32/(7.*86400.)*48.).round().clamp(0.,100.)as i32;let snap=Snapshot{fetched_at_unix:now-age,weekly:Some(Window{used_percent:100-remaining,remaining_percent:remaining,duration_minutes:10080,reset_at_unix:Some(now+5*86400)}),..codex.clone()};self.history.record_with_cadence(&snap,300);}
+        let claude=sample(Provider::Claude,31,84,None);let mut slot=Parked{snapshot:Some(claude.clone()),scope:claude.scope.clone(),status:"Connected".into(),..Default::default()};
+        for step in (0i64..=7*24*12).rev(){let age=step*300;let remaining=(84.0+age as f32/(7.*86400.)*16.).round().clamp(0.,100.)as i32;let snap=Snapshot{fetched_at_unix:now-age,weekly:Some(Window{used_percent:100-remaining,remaining_percent:remaining,duration_minutes:10080,reset_at_unix:Some(now+5*86400)}),..claude.clone()};slot.history.record_with_cadence(&snap,300);}
+        self.parked.park(Provider::Claude,slot);self.next=Instant::now()+Duration::from_secs(86400);
+        if quotahub::reset_alerts::view().entries.is_empty(){let _=quotahub::reset_alerts::record_local(quotahub::reset_alerts::Entry{provider:0,message:"Reset anunciado\nCodex weekly window".into(),observed:now-3600});let _=quotahub::reset_alerts::record_local(quotahub::reset_alerts::Entry{provider:1,message:"Reset aplicado públicamente\nClaude weekly window".into(),observed:now-1800});}
+        let _=quotahub::reset_alerts::record_local(quotahub::reset_alerts::Entry{provider:0,message:"Reset anunciado\nCodex weekly window".into(),observed:now-3600});
+        let _=quotahub::reset_alerts::record_local(quotahub::reset_alerts::Entry{provider:1,message:"Reset aplicado públicamente\nClaude weekly window".into(),observed:now-1800});
     }
     fn start(&mut self) {
+        if std::env::var_os("QUOTAHUB_DESIGN_PREVIEW").is_some(){return;}
         if self.pending.is_some() { return; }
         let (tx, rx) = mpsc::channel();
         match self.settings.provider {
@@ -114,6 +147,11 @@ impl App {
     fn switch_provider(&mut self, to: Provider) {
         let from = self.settings.provider;
         if from == to { return; }
+        let current_pending=self.pending.take();
+        let other_pending=self.secondary_pending.take();
+        self.pending=other_pending.filter(|(provider,_)|*provider==to).map(|(_,rx)|rx);
+        self.secondary_pending=current_pending.map(|rx|(from,rx));
+        self.secondary_next=if self.secondary_pending.is_some(){Instant::now()+Duration::from_secs(base_interval(Settings{provider:from,..self.settings}))}else{Instant::now()};
         self.parked.park(from, Parked {
             snapshot: self.snapshot.take(),
             history: std::mem::take(&mut self.history),
@@ -136,6 +174,64 @@ impl App {
         self.settings.provider = to;
         self.next = Instant::now();
     }
+    fn provider_snapshot(&self,i:usize)->Option<&Snapshot> {
+        let provider=if i==0 {Provider::Codex} else {Provider::Claude};
+        if self.settings.provider==provider {self.snapshot.as_ref()} else {self.parked.get(provider)?.snapshot.as_ref()}
+    }
+    fn widget_values(&self)->Option<[[i32;2];2]> {
+        if !self.settings.provider_widget {return None;}
+        Some(std::array::from_fn(|i| {
+            if !self.settings.widget_visible[i] {return [-2;2];}
+            let Some(s)=self.provider_snapshot(i) else{return [-1;2]};
+            if chrono::Utc::now().timestamp().saturating_sub(s.fetched_at_unix)>self.settings.interval_secs.max(300) as i64*3 {return [-1;2];}
+            [s.five_hour.as_ref().map_or(-1,|w|w.remaining_percent),s.weekly.as_ref().map_or(-1,|w|w.remaining_percent)]
+        }))
+    }
+    fn reset_indicator(&self)->[bool;2] {
+        std::array::from_fn(|i| self.settings.provider_widget && self.settings.widget_reset_indicator &&
+            quotahub::reset_alerts::view().entries.iter().any(|e| e.provider==i && crate::win_card::upcoming(e,chrono::Utc::now().timestamp())))
+    }
+    fn secondary_tick(&mut self,hwnd:HWND)->bool {
+        let other=if self.settings.provider==Provider::Codex {Provider::Claude} else {Provider::Codex};
+        let i=other.index();
+        let needed=(self.settings.provider_widget && self.settings.widget_visible[i]) ||
+            (self.settings.unified_hover && self.settings.hover_providers[i]) || self.reset_config.enabled || crate::win_panel::is_open();
+        if !needed {self.secondary_pending=None;self.secondary_next=Instant::now();return false;}
+        let result=self.secondary_pending.as_ref().and_then(|(_,rx)| match rx.try_recv(){
+            Ok(r)=>Some(r),Err(TryRecvError::Disconnected)=>Some(Err("Quota worker stopped".into())),Err(TryRecvError::Empty)=>None});
+        let mut changed=false;
+        if let Some(result)=result {
+            self.secondary_pending=None;
+            let slot=self.parked.restore(other).unwrap_or_default();
+            let mut slot=slot;
+            let delay=match result {
+                Ok(snapshot)=>{
+                    self.record_local_resets(hwnd,other.index(),&snapshot);
+                    if slot.scope!=snapshot.scope {
+                        slot.history=if self.settings.keep_history {snapshot.scope.as_deref().map(|scope|quotahub::history::History::load(scope,snapshot.fetched_at_unix)).unwrap_or_default()}else{Default::default()};
+                        slot.scope=snapshot.scope.clone();
+                    }
+                    slot.history.record_with_cadence(&snapshot,base_interval(Settings{provider:other,..self.settings}));
+                    if self.settings.keep_history {if let Some(scope)=slot.scope.as_deref(){slot.history_error=slot.history.save(scope).is_err();}}
+                    slot.snapshot=Some(snapshot);slot.failures=0;slot.status="Connected".into();
+                    base_interval(Settings{provider:other,..self.settings})
+                },
+                Err(e)=>{if e.starts_with("Not signed in")||e.starts_with("ChatGPT account required"){slot.snapshot=None;slot.history=Default::default();slot.scope=None;}slot.status=e;slot.failures=slot.failures.saturating_add(1);backoff_secs(other,slot.failures)}
+            };
+            self.parked.park(other,slot);self.secondary_next=Instant::now()+Duration::from_secs(delay);changed=true;
+        }
+        if self.secondary_pending.is_none() && Instant::now()>=self.secondary_next {
+            let (tx,rx)=mpsc::channel();
+            self.secondary_pending=Some((other,rx));
+            std::thread::spawn(move||{
+                let result=match other {
+                    Provider::Codex=>rpc::find_codex().ok_or_else(||"Codex CLI not found".to_owned()).and_then(|p|rpc::fetch(&p)),
+                    Provider::Claude=>{let exe=quotahub::claude::find_exe();quotahub::claude::fetch(exe.as_deref())}
+                };let _=tx.send(result);
+            });
+        }
+        changed
+    }
     fn window(&self, index: usize) -> Option<&Window> {
         // Claude keeps its last valid values visible and marks them stale; Codex hides them as before.
         if self.stale && self.settings.provider != Provider::Claude { return None; }
@@ -146,8 +242,9 @@ impl App {
         } else { w }
     }
     fn tick(&mut self, hwnd: HWND) {
+        if std::env::var_os("QUOTAHUB_DESIGN_PREVIEW").is_some(){return;}
         self.reset_tick(hwnd);
-        let mut changed = false;
+        let mut changed = self.secondary_tick(hwnd);
         if let Some(result)=self.startup_pending.as_ref().and_then(|rx|match rx.try_recv(){Ok(v)=>Some(v),Err(TryRecvError::Disconnected)=>Some(false),Err(TryRecvError::Empty)=>None}){self.startup_pending=None;self.startup_error=!result;changed=true;}
         let result = self.pending.as_ref().and_then(|rx| match rx.try_recv() {
             Ok(r) => Some(r), Err(TryRecvError::Disconnected) => Some(Err("Quota worker stopped".into())),
@@ -161,6 +258,7 @@ impl App {
                     let same = s.scope.is_some() && self.scope == s.scope;
                     if !same { self.history=if self.settings.keep_history {s.scope.as_deref().map(|scope|quotahub::history::History::load(scope,s.fetched_at_unix)).unwrap_or_default()}else{Default::default()};self.scope=s.scope.clone(); }
                     if same { if let Some(old)=self.snapshot.as_ref() {let notices=alerts::compare(old,&s,self.settings);self.notify(hwnd,&notices);} }
+                    self.record_local_resets(hwnd,self.settings.provider.index(),&s);
                     self.history.record_with_cadence(&s,self.sample_cadence);
                     self.sample_cadence=self.poll_interval;
                     self.history_error=self.settings.keep_history&&self.scope.as_deref().is_some_and(|scope|self.history.save(scope).is_err());
@@ -195,7 +293,7 @@ impl App {
         #[cfg(feature="experimental-xaml")]
         {
             let levels=[self.window(0).map_or(-1,|w|w.remaining_percent),self.window(1).map_or(-1,|w|w.remaining_percent)];
-            let ready=self.bridge.ready(hwnd,levels,self.light,self.settings);
+            let ready={let values=self.widget_values();let indicator=self.reset_indicator();self.bridge.ready(hwnd,levels,self.light,self.settings,values,indicator)};
             if ready != self.xaml_ready { self.xaml_ready=ready; changed=true; if !ready { self.bridge.set_hover(None); crate::win_panel::hide_hover(hwnd); } }
         }
         if changed { self.sync_icons(hwnd); }
@@ -207,7 +305,7 @@ impl App {
     #[cfg(feature="experimental-xaml")]
     fn refresh_surface(&mut self, hwnd:HWND) {
         let levels=[self.window(0).map_or(-1,|w|w.remaining_percent),self.window(1).map_or(-1,|w|w.remaining_percent)];
-        let ready=self.bridge.ready(hwnd,levels,self.light,self.settings);
+        let ready={let values=self.widget_values();let indicator=self.reset_indicator();self.bridge.ready(hwnd,levels,self.light,self.settings,values,indicator)};
         if self.xaml_ready!=ready{self.xaml_ready=ready;self.sync_icons(hwnd);if !ready{self.bridge.set_hover(None);crate::win_panel::hide_hover(hwnd);}}
     }
     #[cfg(feature="experimental-xaml")]
@@ -215,7 +313,7 @@ impl App {
         if !self.xaml_ready||self.bridge.animating()||item>=2||MENU_OPEN.load(std::sync::atomic::Ordering::Relaxed){return;}
         let target=self.bridge.target_rect(item,center);
         if self.bridge.set_hover(Some(item)){self.refresh_surface(hwnd);}
-        let index=self.settings.layout.order()[item];if self.settings.hover_for(index){if let Some(r)=target{if crate::win_panel::hover_enter(hwnd,index,r){self.update_panel();}}}else{crate::win_panel::hide_hover(hwnd);}
+        let index=self.settings.layout.order()[item];if (self.settings.provider_widget || self.settings.unified_hover) && self.settings.hover || (!self.settings.provider_widget && !self.settings.unified_hover && self.settings.hover_for(index)){if let Some(r)=target{if crate::win_panel::hover_enter(hwnd,index,r){self.update_panel();}}}else{crate::win_panel::hide_hover(hwnd);}
     }
     #[cfg(feature="experimental-xaml")]
     fn clear_plate(&mut self,hwnd:HWND){if self.bridge.set_hover(None){self.refresh_surface(hwnd);}}
@@ -237,8 +335,15 @@ impl App {
         }
         let size = unsafe { GetSystemMetricsForDpi(SM_CXSMICON, GetDpiForSystem()) }.clamp(16, 64);
         for (i, uid) in UIDS.iter().copied().enumerate() {
-            let level = self.window(i).map(|w| w.remaining_percent).unwrap_or(-1);
-            let text = if level < 0 { "-".into() } else if self.settings.used_for(i) {(100-level).to_string()} else { level.to_string() };
+            let values=self.widget_values();
+            if values.is_some_and(|v|v[i]==[-2;2]) {unsafe{let _=Shell_NotifyIconW(NIM_DELETE,&data(hwnd,uid));}continue;}
+            let level = if let Some(v)=values {v[i].into_iter().filter(|n|*n>=0).min().unwrap_or(-1)} else {self.window(i).map(|w| w.remaining_percent).unwrap_or(-1)};
+            let text = if let Some(v)=values {
+                let fmt=|n:i32|if n<0 {"-".to_owned()}else{n.to_string()};
+                let label=if i==0 {"C"}else{"Cl"};
+                let value=match self.settings.widget_modes[i] {0=>fmt(v[i][0]),1=>fmt(v[i][1]),2=>fmt(level),_=>format!("{}/{}",fmt(v[i][0]),fmt(v[i][1]))};
+                format!("{label} {value}")
+            } else if level < 0 { "-".into() } else if self.settings.used_for(i) {(100-level).to_string()} else { level.to_string() };
             let color = match (level, self.light) {
                 (v, true) if v>=0&&v<=self.settings.threshold_for(i) => icons::rgb(175, 25, 35), (v, false) if v>=0&&v<=self.settings.threshold_for(i) => icons::rgb(255, 100, 100),
                 (_, true) => icons::rgb(20, 20, 20), (_, false) => icons::rgb(245, 245, 245),
@@ -247,7 +352,11 @@ impl App {
             let mut d = data(hwnd, uid);
             d.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_SHOWTIP;
             d.hIcon = icon; d.uCallbackMessage = WM_TRAY;
-            icons::fill_wide(&mut d.szTip, &self.tip(i));
+            let tip=if let Some(v)=values {
+                let name=if i==0 {"Codex"}else{"Claude"};
+                format!("{name} · 5h: {} · 7d: {}",if v[i][0]<0 {"-".into()}else{format!("{}%",v[i][0])},if v[i][1]<0 {"-".into()}else{format!("{}%",v[i][1])})
+            }else{self.tip(i)};
+            icons::fill_wide(&mut d.szTip, &tip);
             unsafe {
                 if !Shell_NotifyIconW(NIM_MODIFY, &d).as_bool() { let _ = Shell_NotifyIconW(NIM_ADD, &d); }
                 let _ = DestroyIcon(icon);
@@ -255,6 +364,12 @@ impl App {
         }
     }
     fn update_panel(&self) {
+        let snapshots=std::array::from_fn(|i|self.provider_snapshot(i).cloned());
+        let points=std::array::from_fn(|i|{
+            let p=if i==0 {Provider::Codex}else{Provider::Claude};
+            if p==self.settings.provider {self.history.shared_points()} else {self.parked.get(p).map(|s|s.history.shared_points()).unwrap_or_default()}
+        });
+        crate::win_panel::provider_data(snapshots,points);
         crate::win_panel::update(self.snapshot.clone(), self.status.clone(), self.stale, self.pending.is_some(), self.xaml_ready, self.history.shared_points(),self.settings,self.scope.is_some(),self.history_error,self.startup.view(self.startup_pending.is_some(),self.startup_error));
     }
 
@@ -270,7 +385,8 @@ impl App {
             self.update_panel();
             for (provider, batch) in result {
                 for message in self.reset_seen.accept(provider,batch) {
-                    if self.reset_config.enabled && !self.reset_config.disabled[provider] {
+                    let local_already_notified=message.is_public_applied() && quotahub::reset_alerts::view().entries.iter().any(|e|e.provider==provider&&e.observed>0&&e.observed.saturating_add(6*3600)>=chrono::Utc::now().timestamp()&&e.is_local_account_event());
+                    if self.reset_config.enabled && !self.reset_config.disabled[provider] && !message.is_local_account_event() && !local_already_notified {
                         self.reset_balloon(hwnd,provider,message.message.as_deref().unwrap_or("Reset announcement"));
                     }
                 }
@@ -340,6 +456,27 @@ impl App {
         }
         let _=hwnd;
     }
+    fn record_local_resets(&mut self,hwnd:HWND,provider:usize,snapshot:&Snapshot) {
+        let public=quotahub::reset_alerts::view().entries;
+        let events=self.local_resets.observe(provider,snapshot,&public);
+        for event in events {
+            let message=quotahub::local_reset::event_message(&event);
+            let entry=quotahub::reset_alerts::Entry{provider,message:message.clone(),observed:event.detected_at};
+            if quotahub::reset_alerts::record_local(entry).is_err(){self.history_error=true;}
+            let public_already_notified=event.classification==quotahub::local_reset::Classification::ExtraordinaryApplied &&
+                quotahub::local_reset::public_application_already_notified(&public,provider,event.detected_at);
+            if event.classification==quotahub::local_reset::Classification::ExtraordinaryApplied && !public_already_notified && self.reset_config.enabled && !self.reset_config.disabled[provider] {
+                self.reset_balloon(hwnd,provider,&message);
+                if let Some(topic)=self.reset_config.topics[provider].as_deref().filter(|s|quotahub::reset_alerts::valid_topic(s)) {
+                    let topic=topic.to_owned();
+                    let (title,body)=message.split_once('\n').map_or((message.as_str(),""),|(t,b)|(t,b));
+                    let title=title.to_owned();let body=body.to_owned();
+                    std::thread::spawn(move||{if let Err(error)=quotahub::update::publish_reset_ntfy(&topic,&title,&body){eprintln!("Mobile reset notification failed: {error}");}});
+                }
+            }
+        }
+        if self.local_resets.save().is_err(){self.history_error=true;}
+    }
     fn end_notify(&mut self,hwnd:HWND){unsafe{let _=KillTimer(Some(hwnd),NOTIFY_TIMER);let _=Shell_NotifyIconW(NIM_DELETE,&data(hwnd,NOTIFY_UID));if let Some(icon)=self.notify_icon.take(){let _=DestroyIcon(icon);}}}
     fn notify(&mut self,hwnd:HWND,notices:&[Notice]){if notices.is_empty(){return;}let mut warning=false;let mut text=Vec::new();for n in notices{match *n{Notice::Low(i,v)=>{warning=true;text.push(format!("{}: {v}% {}",tr(if i==0{"5-hour limit"}else{"Weekly limit"}),tr("remaining")));},Notice::Renewed(i)=>text.push(format!("{} · {}",tr(if i==0{"5-hour limit"}else{"Weekly limit"}),tr("renewed")))}}let level=notices.iter().filter_map(|n|if let Notice::Low(_,v)=n{Some(*v)}else{None}).min().unwrap_or(100);let flags:NOTIFY_ICON_INFOTIP_FLAGS=if warning{NIIF_WARNING}else{NIIF_INFO};let Some(icon)=icons::number_icon(&level.to_string(),icons::rgb(100,180,240),level,24,self.light)else{return;};self.end_notify(hwnd);let mut d=data(hwnd,NOTIFY_UID);d.uFlags=NIF_ICON|NIF_MESSAGE|NIF_TIP|NIF_INFO;d.uCallbackMessage=WM_TRAY;d.hIcon=icon;d.dwInfoFlags=flags;icons::fill_wide(&mut d.szTip,"QuotaHub");icons::fill_wide(&mut d.szInfoTitle,&format!("QuotaHub · {}",self.settings.provider.name()));icons::fill_wide(&mut d.szInfo,&text.join("\n"));unsafe{if Shell_NotifyIconW(NIM_ADD,&d).as_bool(){self.notify_icon=Some(icon);SetTimer(Some(hwnd),NOTIFY_TIMER,60000,None);}else{let _=DestroyIcon(icon);}}}
     fn change_setting(&mut self,hwnd:HWND,cmd:u32){
@@ -374,6 +511,21 @@ impl App {
         }
         if cfg.save().is_err(){unsafe{let _=MessageBoxW(Some(hwnd),w!("Could not save reset settings"),w!("QuotaHub"),MB_OK|MB_ICONERROR);}}
         self.reset_config=cfg;self.reset_next=Instant::now();self.update_panel();return;
+    }if (540..=557).contains(&cmd) {
+        match cmd {
+            540=>self.settings.provider_widget=!self.settings.provider_widget,
+            541=>self.settings.unified_hover=!self.settings.unified_hover,
+            542=>self.settings.hover_graphs=!self.settings.hover_graphs,
+            543=>self.settings.hover_resets=!self.settings.hover_resets,
+            544=>self.settings.widget_reset_indicator=!self.settings.widget_reset_indicator,
+            545..=546=>{let i=(cmd-545)as usize;self.settings.widget_visible[i]=!self.settings.widget_visible[i];},
+            547..=548=>{let i=(cmd-547)as usize;self.settings.hover_providers[i]=!self.settings.hover_providers[i];},
+            550..=557=>{let i=((cmd-550)/4)as usize;self.settings.widget_modes[i]=((cmd-550)%4)as u8;},
+            _=>return
+        }
+        crate::win_panel::hide_hover(hwnd);
+        #[cfg(feature="experimental-xaml")] {self.bridge.set_hover(None);self.refresh_surface(hwnd);}
+        if self.settings.save().is_err(){self.history_error=true;}self.sync_icons(hwnd);self.tick(hwnd);self.update_panel();return;
     }if cmd==quotahub::monitor::COMMAND{if let Some(next)=crate::win_monitor::next(self.settings.dashboard_display){self.settings.dashboard_display=next;if self.settings.save().is_err(){self.history_error=true;}self.update_panel();}return;}if cmd==quotahub::startup::COMMAND{let Some(desired)=self.startup.view(self.startup_pending.is_some(),false).desired()else{return;};let context=self.startup.clone();let (tx,rx)=mpsc::channel();self.startup_pending=Some(rx);self.startup_error=false;std::thread::spawn(move||{let _=tx.send(context.set(desired));});self.update_panel();return;}match cmd{80|81=>self.switch_provider(if cmd==80{Provider::Codex}else{Provider::Claude}),70|71=>{self.settings.language=if cmd==70{Language::English}else{Language::Spanish};i18n::set(self.settings.language);crate::win_panel::hide_hover(hwnd);},10=>self.settings.show_used=!self.settings.show_used,11=>{self.settings.hover=!self.settings.hover;if !self.settings.hover{crate::win_panel::hide_hover(hwnd);}},12=>{self.settings.keep_history=!self.settings.keep_history;if self.settings.keep_history{if let Some(scope)=self.scope.as_deref(){self.history_error=self.history.save(scope).is_err();}}},13=>self.settings.alerts=!self.settings.alerts,14=>self.settings.reset_alerts=!self.settings.reset_alerts,15=>{self.settings.animations=!self.settings.animations;crate::win_panel::hide_hover(hwnd);},20..=23=>{self.settings.interval_secs=[30,60,120,300][(cmd-20)as usize];},24=>{self.settings.adaptive_refresh=!self.settings.adaptive_refresh;},25..=27=>self.settings.threshold=[5,10,25][(cmd-25)as usize],30=>{self.history=Default::default();self.history_error=quotahub::history::History::clear_saved().is_err();},40=>self.settings.layout.set_grouped(false),41=>self.settings.layout.set_grouped(true),42=>self.settings.layout.set_individual(),43=>self.settings.layout.icons=!self.settings.layout.icons,44=>self.settings.layout.reverse=!self.settings.layout.reverse,45=>self.settings.layout.unlocked=!self.settings.layout.unlocked,52=>self.settings.layout.toggle_central_position(),46=>self.settings.layout.reset_position(),47=>{self.settings.layout.central_position=false;self.settings.layout.after_batteryhub();},53=>self.settings.layout.after_tray_chevron(),48=>self.settings.layout.icons=true,49=>self.settings.layout.icons=false,50=>self.settings.show_used=false,51=>self.settings.show_used=true,100..=131=>{if !self.settings.counter_command(cmd){return;}},_=>return}if (40..=53).contains(&cmd)||(100..=131).contains(&cmd){crate::win_panel::hide_hover(hwnd);#[cfg(feature="experimental-xaml")] {self.bridge.set_hover(None);}}if self.settings.save().is_err(){self.history_error=true;}self.sync_icons(hwnd);self.tick(hwnd);self.update_panel();}
 }
 // Only the elapsed time since session input is read, never keys or mouse contents.
@@ -453,6 +605,27 @@ fn menu(hwnd: HWND) {
                 sep(style);add(&mut art,style,50,"Remaining percentage",check(!settings.show_used),g::STATISTICS);
                 add(&mut art,style,51,"Used percentage",check(settings.show_used),g::STATISTICS);
                 sub(&mut art,h,style,"Default counter style",g::VIEW);
+            }
+            if let Ok(w)=CreatePopupMenu(){m::MenuIcons::check_or_icon(w);
+                add(&mut art,w,540,"Show providers on taskbar",check(settings.provider_widget),g::VIEW);
+                for i in 0..2 {
+                    let name=if i==0 {"Codex"}else{"Claude"};
+                    add(&mut art,w,545+i,&format!("Show {name}"),check(settings.widget_visible[i]),g::VIEW);
+                    if let Ok(modes)=CreatePopupMenu(){m::MenuIcons::check_or_icon(modes);
+                        for (m,label) in ["5-hour limit","Weekly limit","Lowest remaining","Both quotas"].iter().enumerate(){
+                            add(&mut art,modes,550+i*4+m,label,check(settings.widget_modes[i] as usize==m),g::STATISTICS);
+                        }
+                        sub(&mut art,w,modes,name,g::STATISTICS);
+                    }
+                }
+                add(&mut art,w,544,"Upcoming reset indicator",check(settings.widget_reset_indicator),g::BELL);
+                sub(&mut art,h,w,"Provider widget",g::VIEW);
+            }
+            if let Ok(w)=CreatePopupMenu(){m::MenuIcons::check_or_icon(w);
+                for (id,label,on) in [(541,"Unified hover",settings.unified_hover),(547,"Show Codex",settings.hover_providers[0]),(548,"Show Claude",settings.hover_providers[1]),(542,"History graphs",settings.hover_graphs),(543,"Extraordinary resets",settings.hover_resets)] {
+                    add(&mut art,w,id,label,check(on),g::INFO);
+                }
+                sub(&mut art,h,w,"Hover options",g::INFO);
             }
             add(&mut art,h,44,"Reverse order",check(l.reverse),g::SYNC);
             add(&mut art,h,11,"Hover cards",check(settings.hover),g::INFO);
@@ -672,7 +845,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 3 => {with_app(|a|a.clear_plate(hwnd));crate::win_panel::hover_leave(hwnd);},
                 10 => {with_app(|a|a.clear_plate(hwnd));crate::win_panel::hide_hover(hwnd);},
                 13 => {let mut leaving=false;with_app(|a|{if a.bridge.hovered()==Some(item){a.clear_plate(hwnd);leaving=true;}});if leaving{crate::win_panel::hover_leave(hwnd);}},
-                4 => {let mut index=None;with_app(|a|{if item<2&&!a.bridge.animating(){index=Some(a.settings.layout.order()[item]);}a.clear_plate(hwnd);});crate::win_panel::show_index(hwnd,index);with_app(|a|a.update_panel());},
+                4 => {let mut index=None;with_app(|a|{if item<2&&!a.bridge.animating(){let i=a.settings.layout.order()[item];if a.settings.provider_widget {a.switch_provider(if i==0 {Provider::Codex}else{Provider::Claude});index=Some(0);}else{index=Some(i);}}a.clear_plate(hwnd);});crate::win_panel::show_index(hwnd,index);with_app(|a|a.update_panel());},
                 5 => {with_app(|a|a.clear_plate(hwnd));crate::win_panel::hide_hover(hwnd);menu(hwnd);},
         6 => with_app(|a|{if a.settings.layout.central_position {if item<4096{a.settings.layout.app_gap=item as i32;a.save_layout(hwnd);}}else if a.settings.layout.group_drop(item){a.save_layout(hwnd);}}),
                 11 => with_app(|a|{if a.settings.layout.module_drop(item,lp.0 as u32){a.save_layout(hwnd);}}),
@@ -680,13 +853,14 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             }
             LRESULT(0)
         }
-        WM_TRAY => { match (lp.0 & 0xffff) as u32 { WM_LBUTTONUP => { crate::win_panel::show_index(hwnd,UIDS.iter().position(|&id|id as usize==wp.0)); with_app(|a|a.update_panel()); }, WM_RBUTTONUP | WM_CONTEXTMENU => menu(hwnd), _ => {} }; LRESULT(0) }
+        WM_TRAY => { match (lp.0 & 0xffff) as u32 { WM_LBUTTONUP => { let mut index=UIDS.iter().position(|&id|id as usize==wp.0);with_app(|a|{if a.settings.provider_widget {if let Some(i)=index {a.switch_provider(if i==0 {Provider::Codex}else{Provider::Claude});index=Some(0);}}});crate::win_panel::show_index(hwnd,index); with_app(|a|a.update_panel()); }, WM_RBUTTONUP | WM_CONTEXTMENU => menu(hwnd), _ => {} }; LRESULT(0) }
         WM_DESTROY => { #[cfg(feature="experimental-xaml")] unsafe {let _=KillTimer(Some(hwnd),crate::win_xaml::STRIP_TIMER);} crate::win_panel::hide_hover(hwnd); with_app(|a|a.end_notify(hwnd)); unsafe { let _ = KillTimer(Some(hwnd), TIMER); for uid in UIDS { let _ = Shell_NotifyIconW(NIM_DELETE, &data(hwnd, uid)); } PostQuitMessage(0); } LRESULT(0) }
         _ => unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
     }
 }
 pub fn run() {
-    register_toasts();
+    let preview_requested=std::env::var_os("QUOTAHUB_DESIGN_PREVIEW").is_some();
+    if !preview_requested {register_toasts();}
     unsafe {
         if std::env::args().any(|a| a == "--stop") {
             let Ok(hwnd) = FindWindowW(w!("QuotaHub.Tray.Preview"), None) else {
@@ -697,7 +871,11 @@ pub fn run() {
             }
             return;
         }
-        let mutex = CreateMutexW(None, true, w!("Local\\QuotaHub.Tray.Preview"));
+        // Keep the shipped instance name stable. A deliberately isolated LOCALAPPDATA
+        // (used by side-by-side previews) gets its own mutex so the installed app cannot
+        // make the candidate exit before its tray window is created.
+        let mutex_name = instance_mutex_name();
+        let mutex = CreateMutexW(None, true, PCWSTR(mutex_name.as_ptr()));
         let already = GetLastError() == ERROR_ALREADY_EXISTS;
         let Ok(mutex) = mutex else { return; };
         if already { let _ = CloseHandle(mutex); return; }
@@ -708,11 +886,13 @@ pub fn run() {
         if RegisterClassExW(&wc) == 0 { let _ = CloseHandle(mutex); return; }
         let Ok(hwnd) = CreateWindowExW(WS_EX_TOOLWINDOW, class, w!("QuotaHub"), WS_POPUP, 0, 0, 0, 0, None, None, Some(hinst.into()), None) else { let _ = CloseHandle(mutex); return; };
         APP.with(|a| *a.borrow_mut() = Some(App::new(RegisterWindowMessageW(w!("TaskbarCreated")))));
-        with_app(|a| { a.sync_icons(hwnd); a.tick(hwnd); });
+        let design_preview=std::env::var_os("QUOTAHUB_DESIGN_PREVIEW").is_some();
+        if design_preview {with_app(|a|a.seed_design_preview());crate::win_panel::show(hwnd);if let Some(page)=std::env::var("QUOTAHUB_PREVIEW_PAGE").ok(){crate::win_panel::preview_page(hwnd,&page);}with_app(|a|a.update_panel());}
+        else {with_app(|a| { a.sync_icons(hwnd); a.tick(hwnd); });}
         let health_marker = std::env::args_os().collect::<Vec<_>>().windows(2)
             .find(|pair| pair[0] == "--update-health-check").map(|pair| PathBuf::from(&pair[1]));
         if let Some(marker) = health_marker { let _ = quotahub::update::record_startup_health(&marker); }
-        SetTimer(Some(hwnd), TIMER, 1000, None);
+        if !design_preview {SetTimer(Some(hwnd), TIMER, 1000, None);}
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).0 > 0 { let _ = TranslateMessage(&msg); DispatchMessageW(&msg); }
         // Let an in-flight read finish and clean up its child before exiting.

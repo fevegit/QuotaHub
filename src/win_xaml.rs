@@ -6,7 +6,7 @@ use windows::{core::w, Win32::{Foundation::{HWND, RECT}, Graphics::Gdi::*, UI::{
 pub const INPUT: u32 = 0x8000 + 0x45A;
 pub const STRIP_TIMER: usize = 34;
 #[derive(Clone,Copy,PartialEq,Eq)]
-struct FrameKey { levels:[i32;2],light:bool,dpi:u32,height:i32,used:[bool;2],icons:[bool;2],thresholds:[i32;2],layout:Layout,hover:Option<usize> }
+struct FrameKey { providers:Option<[[i32;2];2]>, modes:[u8;2], indicator:[bool;2], levels:[i32;2],light:bool,dpi:u32,height:i32,used:[bool;2],icons:[bool;2],thresholds:[i32;2],layout:Layout,hover:Option<usize> }
 pub struct Bridge { publisher: Publisher, taskbar: HWND, pid:u32, last:Option<FrameKey>, rects:[Rect;2], width:i32, retry:Instant, enabled:bool, hover:Option<usize>, plan:Option<(FrameKey,Paint)>, shown:Option<SurfacePose>, flight:Option<(SurfacePose,Instant)> }
 #[derive(Clone,Copy,PartialEq,Eq)]
 enum SurfacePose { Grouped(StripPose), Individual(IndividualPose) }
@@ -35,7 +35,7 @@ impl Bridge {
         let sw=slot.right-slot.left;let sh=slot.bottom-slot.top;
         Some(RECT{left:slot.left+sw*r.left/w,right:slot.left+sw*r.right/w,top:slot.top+sh*r.top/h,bottom:slot.top+sh*r.bottom/h})
     }
-    pub fn ready(&mut self,owner:HWND,levels:[i32;2],light:bool,prefs:quotahub::settings::Settings)->bool {
+    pub fn ready(&mut self,owner:HWND,levels:[i32;2],light:bool,prefs:quotahub::settings::Settings,providers:Option<[[i32;2];2]>,indicator:[bool;2])->bool {
         let layout=prefs.layout; if !self.enabled{self.cancel_motion(owner);return false;}
         let Ok(taskbar)=(unsafe{FindWindowW(w!("Shell_TrayWnd"),None)})else{self.cancel_motion(owner);return false;};let mut pid=0;unsafe{windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(taskbar,Some(&mut pid));}if taskbar.0.is_null()||pid==0{self.cancel_motion(owner);return false;}
         if taskbar!=self.taskbar||pid!=self.pid {self.cancel_motion(owner);if Instant::now()<self.retry{return false;}self.retry=Instant::now()+Duration::from_secs(5);if !self.publisher.restart(owner,taskbar){return false;}self.publisher.set_requested(true);self.taskbar=taskbar;self.pid=pid;self.last=None;self.hover=None;self.plan=None;self.shown=None;}
@@ -43,7 +43,7 @@ impl Bridge {
         // Match BatteryHub: derive strip height from the actual taskbar client rect.
         let mut client=RECT::default();let measured=if unsafe{GetClientRect(taskbar,&mut client)}.is_ok(){client.bottom-client.top}else{0};
         let height=quotahub::layout::taskbar_surface_height(measured,dpi);
-        let key=FrameKey{levels,light,dpi,height,used:[prefs.used_for(0),prefs.used_for(1)],icons:[prefs.icons_for(0),prefs.icons_for(1)],thresholds:[prefs.threshold_for(0),prefs.threshold_for(1)],layout,hover:self.hover};
+        let key=FrameKey{providers,modes:prefs.widget_modes,indicator,levels,light,dpi,height,used:[prefs.used_for(0),prefs.used_for(1)],icons:[prefs.icons_for(0),prefs.icons_for(1)],thresholds:[prefs.threshold_for(0),prefs.threshold_for(1)],layout,hover:self.hover};
         let allowed=crate::win_panel::animate(prefs.animations);
         let changed=self.plan.as_ref().is_none_or(|(k,_)|*k!=key);
         if changed {
@@ -98,6 +98,14 @@ fn prepare(k:FrameKey)->Paint{
     let font=make_font(s(if stacked{12}else{13}),400,"Segoe UI Variable Text","Segoe UI",s(12));
     let symbol=make_font(s(if stacked{13}else{16}),400,"Segoe Fluent Icons","Segoe MDL2 Assets",0);
     let masks=order.map(|i|{
+      if let Some(values)=k.providers {
+        let v=values[i];
+        if v==[-2;2] {return (Mask::empty(),Mask::empty());}
+        let fmt=|n:i32| if n<0 {"-".to_owned()} else {format!("{n}%")};
+        let value=match k.modes[i] {0=>fmt(v[0]),1=>fmt(v[1]),2=>fmt(v.into_iter().filter(|n|*n>=0).min().unwrap_or(-1)),_=>format!("{}/{}",fmt(v[0]),fmt(v[1]))};
+        let value=if k.indicator[i] {format!("{value} *")} else {value};
+        return (crate::win_card::logo_mask(i,s(if stacked{12}else{16})),mask(&value,font,k.light));
+      }
       let label=if k.icons[i]{quotahub::motion::QUOTA_ICONS[i]}else if i==0{"5h"}else{"7d"};
       let level=k.levels[i];let value=if level<0{"–".to_owned()}else{format!("{}%",if k.used[i]{100-level}else{level})};
       (mask(label,if k.icons[i]{symbol}else{font},k.light),mask(&value,font,k.light))
@@ -141,4 +149,23 @@ fn render(k:FrameKey,p:&Paint,pose:SurfacePose)->(Vec<u32>,u32,u32,[Rect;2]){
       for (c,p) in cv.px.iter_mut().zip(plate.px){let src=*c;let inv=255-(src>>24);let ch=|sh:u32|(((src>>sh)&255)+((p>>sh)&255)*inv/255).min(255);*c=ch(24)<<24|ch(16)<<16|ch(8)<<8|ch(0);}
     }
     (cv.px,width as u32,height as u32,rects)
+}
+
+#[cfg(test)] mod widget_tests {
+ use super::*;
+ #[test] fn render_provider_modes(){
+  let dir=std::env::var_os("QUOTAHUB_RENDER_DIR").map(std::path::PathBuf::from);
+  if let Some(d)=&dir {std::fs::create_dir_all(d).unwrap();}
+  for mode in 0..4 {for light in [false,true] {
+   let k=FrameKey{providers:Some([[43,78],[65,24]]),modes:[mode;2],indicator:[true,false],
+    levels:[43,65],light,dpi:96,height:40,used:[false;2],icons:[true;2],thresholds:[10;2],layout:Layout::default(),hover:None};
+   let p=prepare(k);let (pixels,w,h,_)=render(k,&p,p.pose(k));
+   assert_eq!(pixels.len(),(w*h) as usize);assert!(w>0);
+   if let Some(d)=&dir {
+    let mut bytes=Vec::new();bytes.extend(w.to_le_bytes());bytes.extend(h.to_le_bytes());
+    for pixel in pixels {bytes.extend(pixel.to_le_bytes());}
+    std::fs::write(d.join(format!("mode-{mode}-{}.raw",if light{"light"}else{"dark"})),bytes).unwrap();
+   }
+  }}
+ }
 }

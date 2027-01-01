@@ -2,6 +2,7 @@ pub mod model;
 pub mod rpc;
 
 pub mod history;
+pub mod local_reset;
 
 pub mod settings;
 pub mod provider;

@@ -15,8 +15,25 @@
 #[cfg(windows)] mod win_privilege;
 #[cfg(windows)] fn main() {
     let args: Vec<_> = std::env::args_os().collect();
+    let design_preview = args.iter().any(|a| a == "--design-preview");
+    if design_preview {
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(root) = exe.parent() {
+                let preview_root=root.join("preview-data");
+                let _=std::fs::remove_dir_all(&preview_root);
+                unsafe { std::env::set_var("LOCALAPPDATA", preview_root); }
+            }
+        }
+        unsafe { std::env::set_var("QUOTAHUB_DESIGN_PREVIEW", "1"); }
+        if let Some(page)=args.iter().filter_map(|a|a.to_str()).find_map(|a|a.strip_prefix("--preview-page=")) {
+            unsafe { std::env::set_var("QUOTAHUB_PREVIEW_PAGE", page); }
+        }
+        if let Some(variant)=args.iter().filter_map(|a|a.to_str()).find_map(|a|a.strip_prefix("--preview-variant=")) {
+            unsafe { std::env::set_var("QUOTAHUB_PREVIEW_VARIANT", variant); }
+        }
+    }
     let health_mode = args.iter().any(|a| a == "--update-health-check");
-    if !health_mode && !args.iter().any(|a| a == "--stop") {
+    if !health_mode && !design_preview && !args.iter().any(|a| a == "--stop") {
         if let Err(error) = quotahub::update::recover_interrupted_update() {
             use windows::{core::HSTRING, Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK}};
             unsafe { let _ = MessageBoxW(None, &HSTRING::from(format!("QuotaHub update recovery failed:\n\n{error}")), &HSTRING::from("QuotaHub"), MB_OK | MB_ICONERROR); }

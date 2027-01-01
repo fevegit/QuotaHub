@@ -48,6 +48,8 @@ impl<T> Slots<T> {
     pub fn park(&mut self, provider: Provider, value: T) {
         self.0[provider.index()] = Some(value);
     }
+    pub fn get(&self, provider: Provider) -> Option<&T> { self.0[provider.index()].as_ref() }
+
     pub fn restore(&mut self, provider: Provider) -> Option<T> {
         self.0[provider.index()].take()
     }

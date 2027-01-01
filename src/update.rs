@@ -894,6 +894,49 @@ pub fn reset_feed_get(url: &str) -> Result<Vec<u8>, String> {
     fetch_https(url, true)
 }
 
+/// Publish one account-level reset event to the configured private ntfy topic.
+/// Topic names are treated as bearer secrets: never log them and never follow redirects.
+pub fn publish_reset_ntfy(topic:&str,title:&str,body:&str)->Result<(),String> {
+    if !valid_reset_notification(topic,title,body) {
+        return Err("Invalid reset notification".into());
+    }
+    unsafe {
+        let session=Handle(WinHttpOpen(&HSTRING::from(format!("QuotaHub/{}",env!("CARGO_PKG_VERSION"))),WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,PCWSTR::null(),PCWSTR::null(),0));
+        if session.0.is_null(){return Err("WinHTTP is not available".into());}
+        let _=WinHttpSetTimeouts(session.0,5000,5000,8000,10000);
+        let policy=WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
+        WinHttpSetOption(Some(session.0),WINHTTP_OPTION_REDIRECT_POLICY,Some(&policy.to_le_bytes())).map_err(|_|"Cannot disable notification redirects".to_string())?;
+        let connect=Handle(WinHttpConnect(session.0,&HSTRING::from("ntfy.sh"),443,0));
+        if connect.0.is_null(){return Err("Cannot reach notification service".into());}
+        let path=HSTRING::from(format!("/{topic}"));
+        let request=Handle(WinHttpOpenRequest(connect.0,&HSTRING::from("POST"),&path,PCWSTR::null(),PCWSTR::null(),std::ptr::null(),WINHTTP_FLAG_SECURE));
+        if request.0.is_null(){return Err("Cannot create notification request".into());}
+        let headers:Vec<u16>=format!("Content-Type: text/plain; charset=utf-8\r\nX-Title: {title}\r\n").encode_utf16().collect();
+        WinHttpAddRequestHeaders(request.0,&headers,WINHTTP_ADDREQ_FLAG_ADD).map_err(|_|"Cannot prepare notification headers".to_string())?;
+        WinHttpSendRequest(request.0,None,Some(body.as_ptr() as *const _),body.len() as u32,body.len() as u32,0).map_err(|_|"Cannot send account reset notification".to_string())?;
+        WinHttpReceiveResponse(request.0,std::ptr::null_mut()).map_err(|_|"Notification service did not respond".to_string())?;
+        let mut status=0u32;let mut len=4u32;let mut index=0u32;
+        WinHttpQueryHeaders(request.0,WINHTTP_QUERY_STATUS_CODE|WINHTTP_QUERY_FLAG_NUMBER,PCWSTR::null(),Some(&mut status as *mut u32 as *mut c_void),&mut len,&mut index).map_err(|_|"Cannot verify notification response".to_string())?;
+        if (200..300).contains(&status){Ok(())}else{Err(format!("Notification service returned HTTP {status}"))}
+    }
+}
+
+fn valid_reset_notification(topic:&str,title:&str,body:&str)->bool {
+    (32..=64).contains(&topic.len()) && topic.bytes().all(|c|c.is_ascii_alphanumeric()||matches!(c,b'_'|b'-')) &&
+        !title.is_empty() && title.len()<=160 && !title.chars().any(|c|matches!(c,'\r'|'\n')) &&
+        !body.is_empty() && body.len()<=1800
+}
+#[cfg(test)] mod mobile_publish_tests {
+    use super::*;
+    #[test] fn ntfy_publication_is_limited_to_valid_topics_and_small_single_events(){
+        let topic="a".repeat(43);
+        assert!(valid_reset_notification(&topic,"Codex — Reset applied","Weekly quota: 8% → 100%"));
+        assert!(!valid_reset_notification("../private","Codex","event"));
+        assert!(!valid_reset_notification(&topic,"Codex\r\nAuthorization: secret","event"));
+        assert!(!valid_reset_notification(&topic,"Codex","x".repeat(1801).as_str()));
+    }
+}
+
 pub fn public_status(provider:usize)->Result<Vec<u8>,String> {
     let url=match provider {
         0=>"https://status.openai.com/api/v2/incidents.json",
