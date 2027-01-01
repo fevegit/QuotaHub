@@ -467,6 +467,8 @@ pub(crate) fn reset_context(e:&quotahub::reset_alerts::Entry)->&'static str{
  if e.is_account_confirmation(){"Confirmed in account"}else if e.is_public_application(){"Applied publicly"}else if e.is_announcement(){"Public announcement"}else{"Reset update"}
 }
 const HISTORY_SPAN:i64=7*86400;
+const UNIFIED_RESET_ROW_HEIGHT:f32=53.;
+const UNIFIED_RESET_TEXT_OFFSET:f32=12.;
 pub fn unified_height(providers:&[Option<quotahub::model::Snapshot>;2],points:&[std::sync::Arc<Vec<Point>>;2],settings:quotahub::settings::Settings)->f32{
  let now=chrono::Utc::now().timestamp();let max_age=settings.interval_secs.max(300)as i64*3;
  let view=if settings.hover_resets{Some(quotahub::reset_alerts::view())}else{None};
@@ -481,7 +483,7 @@ pub fn unified_height(providers:&[Option<quotahub::model::Snapshot>;2],points:&[
   if !(snap.is_some()||reset){continue;}
   if sections>0{height+=13.;}sections+=1;
   height+=23.;
-  if windows { for w in [snap.and_then(|p|p.five_hour.as_ref()),snap.and_then(|p|p.weekly.as_ref())].into_iter().flatten(){height+=if w.reset_at_unix.is_some(){49.}else{33.};} }
+  if windows { for w in [snap.and_then(|p|p.five_hour.as_ref()),snap.and_then(|p|p.weekly.as_ref())].into_iter().flatten(){height+=if w.reset_at_unix.is_some(){UNIFIED_RESET_ROW_HEIGHT}else{33.};} }
   if credits{height+=18.;}
   if reset{height+=18.;if view.as_ref().and_then(|v|hover_reset(&v.entries,i,now)).and_then(|e|if e.is_account_confirmation()||e.is_public_application(){Some(e.observed)}else{e.announced_at()}).is_some(){height+=13.;}}
   if history{height+=44.;}
@@ -510,7 +512,7 @@ pub fn unified(f:&mut CardFonts,s:f32,light:bool,providers:&[Option<quotahub::mo
     let bar_y=y+px(23.);cv.fill_rrect(pad,bar_y,w-pad,bar_y+px(6.),px(3.),t.hover_track,255);
     if window.remaining_percent>0{cv.fill_rrect(pad,bar_y,pad+((w-2*pad)*window.remaining_percent/100).max(px(6.)),bar_y+px(6.),px(3.),level_color(window.remaining_percent,light,settings.threshold_for(i)),255);}
     if let Some(t)=window.reset_at_unix{let mins=(t-now).max(0).saturating_add(59)/60;let text=if t<=now{"Reset due".to_owned()}else if mins>=1440{format!("{} {}d {}h",tr("Resets in"),mins/1440,mins%1440/60)}else{format!("{} {}h {}m",tr("Resets in"),mins/60,mins%60)};
-      cv.draw(&mask(&text,f.small,light),pad,bar_y+px(8.),dim,255);y+=px(49.);
+      cv.draw(&mask(&text,f.small,light),pad,bar_y+px(UNIFIED_RESET_TEXT_OFFSET),dim,255);y+=px(UNIFIED_RESET_ROW_HEIGHT);
     }else{y+=px(33.);}
   }}
   if let Some(credits)=snap.and_then(|p|p.available_reset_credits){let label=mask(tr("Banked resets"),f.small,light);cv.draw(&label,pad,y,dim,255);let value=mask(&credits.to_string(),f.name,light);cv.draw(&value,w-pad-value.w,y,fg,255);y+=px(18.);}
