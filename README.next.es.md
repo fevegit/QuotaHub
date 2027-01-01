@@ -66,13 +66,13 @@ Para el móvil necesitas tus propios topics de ntfy. El [relay](reset-service/RE
 
 ## Rendimiento
 
-Medido en un PC con Windows 11, sumando la aplicación y su host nativo, en reposo durante 10 minutos y con el widget acoplado:
+Medido en un PC con Windows 11, sumando la aplicación y su host nativo: tres mediciones de 10 minutos en reposo con el widget acoplado.
 
 | Memoria residente | Memoria privada | CPU | GPU |
 |---|---|---|---|
-| PERF_WS MiB | PERF_PRIVATE MiB | PERF_CPU % | 0 % |
+| 14–30 MiB | 6,9–9,6 MiB | < 0,01 % | 0 % |
 
-Un solo equipo y una sola configuración: es una referencia, no una garantía. No se instala ningún servicio de Windows adicional.
+La memoria residente varía según Windows la recorta. Un solo equipo y una sola configuración: es una referencia, no una garantía. No se instala ningún servicio de Windows adicional.
 
 ## Privacidad
 

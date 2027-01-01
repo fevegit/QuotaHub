@@ -66,13 +66,13 @@ For phone alerts you need your own ntfy topics. The optional [relay](reset-servi
 
 ## Performance
 
-Measured on one Windows 11 PC, app and native host together, idle for 10 minutes with the widget attached:
+Measured on one Windows 11 PC, app and native host together: three 10-minute idle runs with the widget attached.
 
 | Working set | Private memory | CPU | GPU |
 |---|---|---|---|
-| PERF_WS MiB | PERF_PRIVATE MiB | PERF_CPU % | 0 % |
+| 14–30 MiB | 6.9–9.6 MiB | < 0.01 % | 0 % |
 
-One machine, one configuration: a reference, not a guarantee. No extra Windows service is installed.
+The working set varies as Windows trims memory. One machine, one configuration: a reference, not a guarantee. No extra Windows service is installed.
 
 ## Privacy
 
