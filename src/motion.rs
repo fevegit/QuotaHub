@@ -16,7 +16,7 @@ pub fn union_surface(from:i32,to:i32,drawn:i32,width:i32)->(i32,i32,i32){let lef
 #[test]fn fade_endpoints(){assert_eq!(card_alpha(0,0.,true),0);assert_eq!(card_alpha(0,1.,true),255);assert_eq!(card_alpha(91,0.,false),91);assert_eq!(card_alpha(91,1.,false),0);assert_eq!(card_alpha(91,0.,true),91);}
 #[test]fn cross_midpoint_and_bounds(){assert_eq!(cross_ease(0.),0.);assert_eq!(cross_ease(0.5),0.5);assert_eq!(cross_ease(1.),1.);assert_eq!(union_surface(100,160,130,300),(100,360,30));assert_eq!(union_surface(160,100,130,300),(100,360,30));}}
 
-#[derive(Clone,Copy,Debug,PartialEq,Eq)]pub enum DashHit{Quota(usize),Tab(usize),Range(usize),Settings,Refresh,Preference(u32),Back,SettingsPage(usize),ManageUsage,ExportCsv}
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]pub enum DashHit{Quota(usize),Tab(usize),Range(usize),Settings,Refresh,Preference(u32),Back,SettingsPage(usize),ManageUsage,ExportCsv,InstallUpdate}
 pub fn dashboard_hit(x:f32,y:f32,tab:usize,busy:bool)->Option<DashHit>{
  DashboardLayout::new(DASH_WIDTH,DASH_HEIGHT).hit(x,y,tab,busy)
 }
@@ -109,6 +109,7 @@ pub fn settings_page_hit(x:f32,y:f32,tab:usize)->Option<DashHit>{
  if tab==9 {if (48.0..228.0).contains(&x)&&(180.0..216.0).contains(&y){return Some(DashHit::Preference(13));}if (244.0..424.0).contains(&x)&&(180.0..216.0).contains(&y){return Some(DashHit::Preference(14));}}
  if tab==10 && (48.0..228.0).contains(&x)&&(340.0..376.0).contains(&y){return Some(DashHit::Preference(15));}
  if tab==11 {if (48.0..228.0).contains(&x)&&(300.0..336.0).contains(&y){return Some(DashHit::Preference(24));}if (244.0..424.0).contains(&x)&&(300.0..336.0).contains(&y){return Some(DashHit::Preference(12));}}
+ if tab==11 && (48.0..288.0).contains(&x)&&(360.0..394.0).contains(&y){return Some(DashHit::InstallUpdate);}
  if tab==3 && (444.0..794.0).contains(&x)&&(510.0..544.0).contains(&y){return Some(DashHit::SettingsPage(6));}
  if tab==3{return CONTROLS.iter().find(|c|(c.x..c.x+c.w).contains(&x)&&(c.y..c.y+34.).contains(&y)).map(|c|DashHit::Preference(c.cmd));}
  if !(4..=5).contains(&tab){return None;}
@@ -122,7 +123,7 @@ pub fn settings_page_hit(x:f32,y:f32,tab:usize)->Option<DashHit>{
 }
 #[cfg(test)]mod settings_hits{use super::*;#[test]fn settings_controls_and_gaps(){for c in CONTROLS{assert_eq!(dashboard_hit(c.x+171.,c.y+1.,3,false),Some(DashHit::Preference(c.cmd)));}assert_eq!(settings_hit(172.,120.),None);assert_eq!(settings_hit(30.,20.),Some(DashHit::Back));assert_eq!(dashboard_hit(50.,120.,0,false),None);}}
 #[cfg(test)]mod settings_sidebar_tests{use super::*;#[test]fn nine_section_sidebar_and_shifted_controls(){for (i,y) in [90.,146.,202.,258.,314.,370.,426.,482.,538.].into_iter().enumerate(){assert_eq!(settings_page_hit(40.,y,3),Some(DashHit::SettingsPage(SETTINGS_PAGES[i])));}assert_eq!(settings_page_hit(220.,120.,7),Some(DashHit::Preference(540)));assert_eq!(settings_page_hit(220.,20.,5),Some(DashHit::SettingsPage(4)));assert_eq!(settings_page_hit(360.+170.,638.,3),None);}}
-#[cfg(test)]mod preview_settings_hits{use super::*;#[test]fn notification_appearance_and_advanced_controls_are_live(){assert_eq!(settings_page_hit(170.+60.,190.,9),Some(DashHit::Preference(13)));assert_eq!(settings_page_hit(170.+250.,190.,9),Some(DashHit::Preference(14)));assert_eq!(settings_page_hit(170.+60.,350.,10),Some(DashHit::Preference(15)));assert_eq!(settings_page_hit(170.+60.,310.,11),Some(DashHit::Preference(24)));assert_eq!(settings_page_hit(170.+250.,310.,11),Some(DashHit::Preference(12)));}}
+#[cfg(test)]mod preview_settings_hits{use super::*;#[test]fn notification_appearance_and_advanced_controls_are_live(){assert_eq!(settings_page_hit(170.+60.,190.,9),Some(DashHit::Preference(13)));assert_eq!(settings_page_hit(170.+250.,190.,9),Some(DashHit::Preference(14)));assert_eq!(settings_page_hit(170.+60.,350.,10),Some(DashHit::Preference(15)));assert_eq!(settings_page_hit(170.+60.,310.,11),Some(DashHit::Preference(24)));assert_eq!(settings_page_hit(170.+250.,310.,11),Some(DashHit::Preference(12)));assert_eq!(settings_page_hit(170.+60.,370.,11),Some(DashHit::InstallUpdate));}}
 
 // Dashboard uses a centred logical canvas. The same transform drives painting and input.
 pub const DASH_WIDTH:f32=1010.;

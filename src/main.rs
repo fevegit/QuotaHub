@@ -25,6 +25,7 @@
             }
         }
         unsafe { std::env::set_var("QUOTAHUB_DESIGN_PREVIEW", "1"); }
+        if args.iter().any(|a| a == "--design-preview-offscreen") { unsafe { std::env::set_var("QUOTAHUB_PREVIEW_OFFSCREEN", "1"); } }
         if let Some(page)=args.iter().filter_map(|a|a.to_str()).find_map(|a|a.strip_prefix("--preview-page=")) {
             unsafe { std::env::set_var("QUOTAHUB_PREVIEW_PAGE", page); }
         }

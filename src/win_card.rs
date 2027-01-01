@@ -152,7 +152,7 @@ impl Mask { pub(crate) fn empty()->Self {Self{w:0,h:0,a:Vec::new()}} }
 pub(crate) fn logo_mask(i:usize, size:i32)->Mask {
     const OPENAI:&[u8]=include_bytes!("../res/reset-openai-mask.raw");
     const CLAUDE:&[u8]=include_bytes!("../res/reset-claude-mask.raw");
-    const SOURCE:i32=48;
+    const SOURCE:i32=96;
     let src=if i==0 {OPENAI} else {CLAUDE};
     let size=size.max(1);
     let mut bounds=(SOURCE,SOURCE,-1i32,-1i32);
@@ -161,16 +161,23 @@ pub(crate) fn logo_mask(i:usize, size:i32)->Mask {
     let inset=(size/12).max(0);let inner=(size-2*inset).max(1);
     let sw=bounds.2-bounds.0+1;let sh=bounds.3-bounds.1+1;
     let mut a=Vec::with_capacity((size*size) as usize);
-    // Crop transparent padding from the official package marks and sample the
-    // 48px source with bilinear coverage so small UI logos stay recognizable.
+    // The installed provider marks are 96px assets. Area coverage avoids the
+    // aliasing caused by point-sampling them into 12–24px taskbar and panel marks.
     for y in 0..size {for x in 0..size {
         if x<inset||y<inset||x>=inset+inner||y>=inset+inner{a.push(0);continue;}
-        let fx=(bounds.0 as f32+((x-inset)as f32+0.5)*sw as f32/inner as f32-0.5).clamp(bounds.0 as f32,bounds.2 as f32);
-        let fy=(bounds.1 as f32+((y-inset)as f32+0.5)*sh as f32/inner as f32-0.5).clamp(bounds.1 as f32,bounds.3 as f32);
-        let x0=fx.floor()as i32;let y0=fy.floor()as i32;let x1=(x0+1).min(bounds.2);let y1=(y0+1).min(bounds.3);let tx=fx-x0 as f32;let ty=fy-y0 as f32;
-        let at=|xx:i32,yy:i32|src[(yy*SOURCE+xx)as usize]as f32;
-        let top=at(x0,y0)*(1.-tx)+at(x1,y0)*tx;let bottom=at(x0,y1)*(1.-tx)+at(x1,y1)*tx;
-        a.push(((top*(1.-ty)+bottom*ty).round().clamp(0.,255.)as u8).saturating_mul(2));
+        let x0=bounds.0 as f32+(x-inset)as f32*sw as f32/inner as f32;
+        let x1=bounds.0 as f32+(x-inset+1)as f32*sw as f32/inner as f32;
+        let y0=bounds.1 as f32+(y-inset)as f32*sh as f32/inner as f32;
+        let y1=bounds.1 as f32+(y-inset+1)as f32*sh as f32/inner as f32;
+        let mut coverage=0f32;let mut area=0f32;
+        for sy in y0.floor()as i32..(y1.ceil()as i32).min(bounds.3+1){
+            for sx in x0.floor()as i32..(x1.ceil()as i32).min(bounds.2+1){
+                let overlap=((x1.min((sx+1)as f32)-x0.max(sx as f32)).max(0.))*
+                    ((y1.min((sy+1)as f32)-y0.max(sy as f32)).max(0.));
+                coverage+=src[(sy*SOURCE+sx)as usize]as f32*overlap;area+=overlap;
+            }
+        }
+        a.push(if area>0. {(coverage/area).round().clamp(0.,255.)as u8}else{0});
     }}
     Mask{w:size,h:size,a}
 }
@@ -355,7 +362,7 @@ impl Drop for Surface {
 
 
 #[derive(Default)]
-pub struct CardFonts { dpi:i32, icon:HFONT,name:HFONT,big:HFONT,small:HFONT }
+pub struct CardFonts { dpi:i32, icon:HFONT,name:HFONT,value:HFONT,big:HFONT,small:HFONT }
 impl CardFonts {
     fn ensure(&mut self, s:f32) {
         let dpi=(s*96.).round() as i32;
@@ -363,10 +370,11 @@ impl CardFonts {
         let px=|v:f32|(v*s).round()as i32;
         self.icon=make_font(px(16.),400,"Segoe Fluent Icons","Segoe MDL2 Assets",0);
         self.name=make_font(px(15.),600,"Segoe UI Variable Text","Segoe UI",0);
+        self.value=make_font(px(19.),600,"Segoe UI Variable Display","Segoe UI",0);
         self.big=make_font(px(30.),600,"Segoe UI Variable Display","Segoe UI",0);
         self.small=make_font(px(12.),400,"Segoe UI Variable Text","Segoe UI",0);
     }
-    fn clear(&mut self){unsafe{for f in [self.icon,self.name,self.big,self.small]{if !f.0.is_null(){let _=DeleteObject(HGDIOBJ(f.0));}}}self.icon=HFONT::default();self.name=HFONT::default();self.big=HFONT::default();self.small=HFONT::default();self.dpi=0;}
+    fn clear(&mut self){unsafe{for f in [self.icon,self.name,self.value,self.big,self.small]{if !f.0.is_null(){let _=DeleteObject(HGDIOBJ(f.0));}}}self.icon=HFONT::default();self.name=HFONT::default();self.value=HFONT::default();self.big=HFONT::default();self.small=HFONT::default();self.dpi=0;}
 }
 impl Drop for CardFonts{fn drop(&mut self){self.clear();}}
 pub fn colors(light:bool)->(COLORREF,COLORREF){if light{(rgb(249,249,249),rgb(214,214,214))}else{(rgb(44,44,44),rgb(70,70,70))}}
@@ -414,56 +422,68 @@ pub(crate) fn upcoming(e:&quotahub::reset_alerts::Entry,now:i64)->bool {
  !e.is_test() && e.message.to_lowercase().contains("announced") &&
     e.announced_at().is_none_or(|t|t>now)
 }
-pub fn unified(f:&mut CardFonts,s:f32,light:bool,providers:&[Option<quotahub::model::Snapshot>;2],points:&[std::sync::Arc<Vec<Point>>;2],settings:quotahub::settings::Settings)->Rc<CardContent>{
- f.ensure(s);let px=|v:f32|(v*s).round() as i32;
- let w=px(WIDTH);let h=px(HEIGHT);let pad=px(16.);
- let fg=if light{rgb(0,0,0)}else{rgb(255,255,255)};
- let dim=if light{rgb(96,96,96)}else{rgb(170,170,170)};
- let blue=if light{rgb(0,103,192)}else{rgb(96,205,255)};
- let mut cv=Canvas{w,h,px:vec![0;(w*h) as usize]};
- let mut y=pad;let now=chrono::Utc::now().timestamp();
- let shown=settings.hover_providers.iter().filter(|v|**v).count().max(1) as i32;
- let section=(h-2*pad)/shown;
+fn hover_snapshot<'a>(providers:&'a [Option<quotahub::model::Snapshot>;2],i:usize,now:i64,max_age:i64)->Option<&'a quotahub::model::Snapshot>{
+ providers[i].as_ref().filter(|p|now.saturating_sub(p.fetched_at_unix)<=max_age)
+}
+fn hover_reset<'a>(entries:&'a [quotahub::reset_alerts::Entry],i:usize,now:i64)->Option<&'a quotahub::reset_alerts::Entry>{
+ entries.iter().rev().find(|e|e.provider==i&&!e.is_test()&&(upcoming(e,now)||e.is_local_account_event()||e.is_public_application()))
+}
+pub fn unified_height(providers:&[Option<quotahub::model::Snapshot>;2],points:&[std::sync::Arc<Vec<Point>>;2],settings:quotahub::settings::Settings)->f32{
+ let now=chrono::Utc::now().timestamp();let max_age=settings.interval_secs.max(300)as i64*3;
+ let view=if settings.hover_resets{Some(quotahub::reset_alerts::view())}else{None};
+ let mut height=14.;let mut sections=0;
  for i in 0..2 {
   if !settings.hover_providers[i]{continue;}
-  let top=y;let name=if i==0{"Codex"}else{"Claude"};
+  let snap=hover_snapshot(providers,i,now,max_age);
+  let windows=snap.is_some_and(|p|p.five_hour.is_some()||p.weekly.is_some());
+  let credits=snap.is_some_and(|p|p.available_reset_credits.is_some());
+  let reset=view.as_ref().and_then(|v|hover_reset(&v.entries,i,now)).is_some();
+  let history=settings.hover_graphs&&points[i].last().is_some_and(|p|now.saturating_sub(p.at)<=18000&&p.remaining.iter().any(Option::is_some));
+  if !(snap.is_some()||reset){continue;}
+  if sections>0{height+=9.;}sections+=1;
+  height+=23.;
+  if windows { for w in [snap.and_then(|p|p.five_hour.as_ref()),snap.and_then(|p|p.weekly.as_ref())].into_iter().flatten(){height+=if w.reset_at_unix.is_some(){43.}else{29.};} }
+  if credits{height+=18.;}
+  if reset{height+=18.;if view.as_ref().and_then(|v|hover_reset(&v.entries,i,now)).and_then(|e|if e.is_local_account_event(){Some(e.observed)}else{e.announced_at()}).is_some(){height+=13.;}}
+  if history{height+=29.;}
+ }
+ if sections==0{0.}else{height+14.}
+}
+pub fn unified(f:&mut CardFonts,s:f32,light:bool,providers:&[Option<quotahub::model::Snapshot>;2],points:&[std::sync::Arc<Vec<Point>>;2],settings:quotahub::settings::Settings)->Rc<CardContent>{
+ f.ensure(s);let px=|v:f32|(v*s).round() as i32;
+ let w=px(WIDTH);let h=px(unified_height(providers,points,settings).max(1.));let pad=px(14.);
+ let fg=if light{rgb(0,0,0)}else{rgb(255,255,255)};
+ let dim=if light{rgb(96,96,96)}else{rgb(170,170,170)};
+ let blue=if light{rgb(0,103,192)}else{rgb(108,203,95)};
+ let mut cv=Canvas{w,h,px:vec![0;(w*h) as usize]};
+ let mut y=pad;let now=chrono::Utc::now().timestamp();let max_age=settings.interval_secs.max(300)as i64*3;
+ let view=if settings.hover_resets{Some(quotahub::reset_alerts::view())}else{None};let mut shown=0;
+ for i in 0..2 {
+  if !settings.hover_providers[i]{continue;}
+  let snap=hover_snapshot(providers,i,now,max_age);
+  let reset=view.as_ref().and_then(|v|hover_reset(&v.entries,i,now));
+  if snap.is_none()&&reset.is_none(){continue;}
+  if shown>0{y+=px(9.);cv.line(pad,y,w-pad,y,1,if light{rgb(214,214,214)}else{rgb(70,70,70)});y+=px(8.);}shown+=1;
+  let name=if i==0{"Codex"}else{"Claude"};
   cv.draw(&logo_mask(i,px(18.)),pad,y,fg,255);
-  cv.draw(&mask(name,f.name,light),pad+px(26.),y,fg,255);y+=px(22.);
-  let snap=providers[i].as_ref().filter(|p|now.saturating_sub(p.fetched_at_unix)<=settings.interval_secs.max(300) as i64*3);
-  for (j,label) in ["5-hour limit","Weekly limit"].iter().enumerate(){
-   let val=snap.and_then(|p|if j==0{p.five_hour.as_ref()}else{p.weekly.as_ref()}).map(|v|format!("{}%",v.remaining_percent)).unwrap_or_else(||"-".into());
-   cv.draw(&mask(tr(label),f.small,light),pad,y,dim,255);
-   let m=mask(&val,f.name,light);cv.draw(&m,w-pad-m.w,y,fg,255);y+=px(17.);
+  cv.draw(&mask(name,f.name,light),pad+px(25.),y,fg,255);y+=px(23.);
+  if let Some(p)=snap {for (label,window) in [("5-hour",p.five_hour.as_ref()),("Weekly",p.weekly.as_ref())]{let Some(window)=window else{continue;};
+    let accent=level_color(window.remaining_percent,light,settings.threshold_for(i));
+    cv.draw(&mask(tr(label),f.small,light),pad,y+px(2.),dim,255);
+    let percent=mask(&format!("{}%",window.remaining_percent),f.value,light);cv.draw(&percent,w-pad-percent.w,y-px(3.),accent,255);
+    let bar_y=y+px(20.);cv.fill_rrect(pad,bar_y,w-pad,bar_y+px(4.),px(2.),if light{rgb(214,214,214)}else{rgb(80,80,80)},255);
+    if window.remaining_percent>0{cv.fill_rrect(pad,bar_y,pad+((w-2*pad)*window.remaining_percent/100).max(px(4.)),bar_y+px(4.),px(2.),accent,255);}
+    if let Some(t)=window.reset_at_unix{let mins=(t-now).max(0).saturating_add(59)/60;let text=if t<=now{"Reset due".to_owned()}else if mins>=1440{format!("{} {}d {}h",tr("Resets in"),mins/1440,mins%1440/60)}else{format!("{} {}h {}m",tr("Resets in"),mins/60,mins%60)};
+      cv.draw(&mask(&text,f.small,light),pad,bar_y+px(6.),dim,255);y+=px(43.);
+    }else{y+=px(29.);}
+  }}
+  if let Some(credits)=snap.and_then(|p|p.available_reset_credits){let label=mask(tr("Banked resets"),f.small,light);cv.draw(&label,pad,y,dim,255);let value=mask(&credits.to_string(),f.name,light);cv.draw(&value,w-pad-value.w,y,fg,255);y+=px(18.);}
+  if let Some(e)=reset{let local_event=e.is_local_account_event();let applied=e.is_public_application();let status=tr(if local_event{"Applied in your account"}else if applied{"Applied publicly"}else if e.announced_at().is_some(){"Reset confirmed"}else{"Reset announced"});cv.draw(&mask(status,f.small,light),pad,y,fg,255);y+=px(14.);
+    if let Some(at)=if local_event{Some(e.observed)}else{e.announced_at()}{let date=quotahub::reset_alerts::local_datetime(at).unwrap_or_default();cv.draw(&mask(&date,f.small,light),pad,y,dim,255);y+=px(13.);}
   }
-  let credits=snap.and_then(|p|p.available_reset_credits).map(|n|n.to_string()).unwrap_or_else(||tr("Unavailable").to_owned());
-  cv.draw(&mask(tr("Banked resets"),f.small,light),pad,y,dim,255);
-  let credit=mask(&credits,f.name,light);cv.draw(&credit,w-pad-credit.w,y,fg,255);y+=px(17.);
-  let bottom=top+section;
-  if settings.hover_resets {
-   let view=quotahub::reset_alerts::view();
-   if let Some(e)=view.entries.iter().rev().find(|e|e.provider==i&&!e.is_test()&&(upcoming(e,now)||e.is_local_account_event()||e.is_public_application())){
-    let local=e.is_local_account_event();
-    let applied=e.is_public_application();
-    let status=tr(if local{"Applied in your account"}else if applied{"Applied publicly"}else if e.announced_at().is_some() {"Reset confirmed"}else{"Reset announced"});
-    cv.draw(&mask(status,f.small,light),pad,y,fg,255);y+=px(14.);
-    let timestamp=if local {Some(e.observed)}else{e.announced_at()};
-    let date=timestamp.and_then(quotahub::reset_alerts::local_datetime).unwrap_or_else(||tr("Date pending").to_owned());
-    cv.draw(&mask(&date,f.small,light),pad,y,dim,255);y+=px(14.);
-    if let Some(t)=e.announced_at().filter(|_|!local&&!applied){let m=(t-now).max(0)/60;let remaining=format!("{} {}h {}m",tr("Time remaining"),m/60,m%60);
-     cv.draw(&mask(&remaining,f.small,light),pad,y,dim,255);y+=px(14.);}
-   }
-  }
-  if settings.hover_graphs && bottom-y>=px(18.) {
-   let end=now;let start=end-18000;let x1=w-pad;let base=(y+px(32.)).min(bottom-px(4.));let high=y+px(2.);
-   for step in quotahub::chart::steps(&points[i],0,start,end){
-    let x=|t:i64|pad+((x1-pad) as i64*(t-start)/18000) as i32;
-    let yy=|v:i32|base-(base-high)*v.clamp(0,100)/100;
-    cv.line(x(step.start),yy(step.level),x(step.end),yy(step.level),px(1.),blue);
-    cv.line(x(step.end),yy(step.level),x(step.end),yy(step.end_level),px(1.),blue);
-   }
-  }
-  y=bottom;
-  if y<h-pad {cv.line(pad,y,w-pad,y,1,dim);}
+  if settings.hover_graphs{let start=now-18000;let steps=quotahub::chart::steps(&points[i],0,start,now);if !steps.is_empty(){let top=y+px(2.);let bottom=top+px(25.);let left=pad;let right=w-pad;let xx=|t:i64|left+((right-left)as i64*(t-start)/18000)as i32;let yy=|v:i32|bottom-(bottom-top)*v.clamp(0,100)/100;
+    for step in steps{cv.line(xx(step.start),yy(step.level),xx(step.end),yy(step.level),px(1.),blue);cv.line(xx(step.end),yy(step.level),xx(step.end),yy(step.end_level),px(1.),blue);}y=bottom+px(2.);
+  }}
  }
  Rc::new(CardContent{sig:0,key:"unified".into(),w,h,px:cv.px,half:Default::default()})
 }
@@ -491,5 +511,22 @@ impl Compositor {
   e.message="applied: reset".into();assert!(!upcoming(&e,0));
   e.message="announced: 2030-01-01T12:00:00Z".into();
   let at=e.announced_at().unwrap();assert!(upcoming(&e,at-1));assert!(!upcoming(&e,at));
+ }
+}
+#[cfg(test)] mod logo_mask_tests {
+ use super::*;
+ #[test] fn official_96px_marks_render_cleanly_at_widget_and_panel_sizes(){
+  assert_eq!(include_bytes!("../res/reset-openai-mask.raw").len(),96*96);
+  assert_eq!(include_bytes!("../res/reset-claude-mask.raw").len(),96*96);
+  for provider in 0..2 {for size in [12,16,18,24,32,48]{let mark=logo_mask(provider,size);assert_eq!((mark.w,mark.h),(size,size));assert!(mark.a.iter().any(|a|*a>0));assert!(mark.a.iter().any(|a|*a<255));}}
+ }
+ #[test] fn unified_hover_uses_only_the_content_it_displays(){
+  let now=chrono::Utc::now().timestamp();let window=Window{used_percent:25,remaining_percent:75,duration_minutes:300,reset_at_unix:Some(now+4*3600)};
+  let snap=quotahub::model::Snapshot{fetched_at_unix:now,five_hour:Some(window),..Default::default()};
+  let mut providers:[Option<quotahub::model::Snapshot>;2]=[Some(snap.clone()),None];let points:[std::sync::Arc<Vec<Point>>;2]=[Default::default(),Default::default()];
+  let mut settings=quotahub::settings::Settings{hover_providers:[true,false],hover_graphs:false,hover_resets:false,..Default::default()};
+  let one=unified_height(&providers,&points,settings);assert!(one<HEIGHT);assert!(one>0.);
+  providers[1]=Some(snap);settings.hover_providers=[true,true];assert!(unified_height(&providers,&points,settings)>one);
+  settings.hover_providers=[false,false];assert_eq!(unified_height(&providers,&points,settings),0.);
  }
 }
