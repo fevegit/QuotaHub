@@ -152,11 +152,31 @@ impl Mask { pub(crate) fn empty()->Self {Self{w:0,h:0,a:Vec::new()}} }
 pub(crate) fn logo_mask(i:usize, size:i32)->Mask {
     const OPENAI:&[u8]=include_bytes!("../res/reset-openai-mask.raw");
     const CLAUDE:&[u8]=include_bytes!("../res/reset-claude-mask.raw");
+    const SOURCE:i32=48;
     let src=if i==0 {OPENAI} else {CLAUDE};
     let size=size.max(1);
+    let mut bounds=(SOURCE,SOURCE,-1i32,-1i32);
+    for y in 0..SOURCE {for x in 0..SOURCE {if src[(y*SOURCE+x)as usize]>8{bounds.0=bounds.0.min(x);bounds.1=bounds.1.min(y);bounds.2=bounds.2.max(x);bounds.3=bounds.3.max(y);}}}
+    if bounds.2<bounds.0||bounds.3<bounds.1{return Mask::empty();}
+    let inset=(size/12).max(0);let inner=(size-2*inset).max(1);
+    let sw=bounds.2-bounds.0+1;let sh=bounds.3-bounds.1+1;
     let mut a=Vec::with_capacity((size*size) as usize);
-    for y in 0..size {for x in 0..size {a.push(src[((y*24/size)*24+x*24/size) as usize]);}}
+    // Crop transparent padding from the official package marks and sample the
+    // 48px source with bilinear coverage so small UI logos stay recognizable.
+    for y in 0..size {for x in 0..size {
+        if x<inset||y<inset||x>=inset+inner||y>=inset+inner{a.push(0);continue;}
+        let fx=(bounds.0 as f32+((x-inset)as f32+0.5)*sw as f32/inner as f32-0.5).clamp(bounds.0 as f32,bounds.2 as f32);
+        let fy=(bounds.1 as f32+((y-inset)as f32+0.5)*sh as f32/inner as f32-0.5).clamp(bounds.1 as f32,bounds.3 as f32);
+        let x0=fx.floor()as i32;let y0=fy.floor()as i32;let x1=(x0+1).min(bounds.2);let y1=(y0+1).min(bounds.3);let tx=fx-x0 as f32;let ty=fy-y0 as f32;
+        let at=|xx:i32,yy:i32|src[(yy*SOURCE+xx)as usize]as f32;
+        let top=at(x0,y0)*(1.-tx)+at(x1,y0)*tx;let bottom=at(x0,y1)*(1.-tx)+at(x1,y1)*tx;
+        a.push(((top*(1.-ty)+bottom*ty).round().clamp(0.,255.)as u8).saturating_mul(2));
+    }}
     Mask{w:size,h:size,a}
+}
+pub(crate) fn draw_logo(buffer:&mut crate::gui::Buffer,i:usize,x:i32,y:i32,size:i32,color:COLORREF){
+ let mark=logo_mask(i,size);
+ buffer.mask(x,y,mark.w,&mark.a,color);
 }
 
 /// ClearType text, white on black (black on white for a light taskbar), coverage = RGB average.
@@ -377,7 +397,7 @@ pub fn content(f:&mut CardFonts,s:f32,light:bool,i:usize,wnd:Option<&Window>,cou
  for y in (top..bottom).step_by(px(4.).max(1)as usize){cv.blend((pad+x1)/2,y,grid,200);}
  let lw=px(2.).max(1);
  for step in quotahub::chart::steps(points,i,start,end){let xa=to_x(step.start);let xb=to_x(step.end);let ya=to_y(step.level);let yb=to_y(step.end_level);cv.line(xa,ya,xb,ya,lw,level_color(step.level,light,threshold));if ya!=yb{cv.line(xb,ya,xb,yb,lw,level_color(step.end_level,light,threshold));}}
- let blue=if light{rgb(0,103,192)}else{rgb(96,205,255)};
+ let blue=if light{rgb(0,103,192)}else{rgb(132,157,165)};
  for (list,ink) in [(quotahub::chart::bridges(points,i,start,end),dim),(quotahub::chart::long_bridges(points,i,start,end),dim),(quotahub::chart::renewals(points,i,start,end),blue)]{for b in list{cv.dashed(to_x(b.start),to_y(b.from),to_x(b.end),to_y(b.to),lw,ink,px(3.));}}
  if let Some(p)=projection{cv.dashed(to_x(p.start),to_y(p.from),to_x(p.end),to_y(p.to.round() as i32),lw,level_color(p.to.round() as i32,light,threshold),px(3.));}
  let count=points.iter().filter(|p|p.at>=start&&p.at<=end&&p.remaining[i].is_some()).count();

@@ -47,22 +47,22 @@ impl Theme {
     pub fn dark() -> Self {
         Theme {
             dark: true,
-            bg: rgb(32, 32, 32),
-            card: rgb(43, 43, 43),
-            card_hover: rgb(50, 50, 50),
-            stroke: rgb(58, 58, 58),
-            text: rgb(255, 255, 255),
-            dim: rgb(200, 200, 200),
-            faint: rgb(140, 140, 140),
-            accent: rgb(76, 194, 255),
-            on_accent: rgb(0, 0, 0),
-            green: rgb(108, 203, 95),
-            red: rgb(255, 99, 99),
-            orange: rgb(252, 185, 0),
-            blue: rgb(96, 205, 255),
-            track: rgb(70, 70, 70),
-            button: rgb(55, 55, 55),
-            button_hover: rgb(62, 62, 62),
+            bg: rgb(22, 24, 25),
+            card: rgb(32, 35, 36),
+            card_hover: rgb(42, 45, 46),
+            stroke: rgb(52, 56, 57),
+            text: rgb(242, 244, 244),
+            dim: rgb(184, 190, 191),
+            faint: rgb(146, 153, 154),
+            accent: rgb(145, 169, 173),
+            on_accent: rgb(18, 22, 23),
+            green: rgb(120, 207, 103),
+            red: rgb(235, 113, 113),
+            orange: rgb(210, 170, 112),
+            blue: rgb(132, 157, 165),
+            track: rgb(58, 62, 63),
+            button: rgb(39, 42, 43),
+            button_hover: rgb(51, 55, 56),
         }
     }
 
@@ -546,20 +546,18 @@ pub fn style_frame(hwnd: HWND, t: &Theme) {
     }
 }
 
-/// Drawn button: rounded, accent (primary) or neutral, with a hover tint.
+/// Drawn button: subdued selected state or a neutral action surface.
 #[allow(clippy::too_many_arguments)]
 pub fn button(b: &mut Buffer, fonts: &mut Fonts, t: &Theme, s: f32, r: RECT, label: &str, primary: bool, hover: f32, enabled: bool) {
     let (x, y, w, h) = (r.left as f32, r.top as f32, (r.right - r.left) as f32, (r.bottom - r.top) as f32);
-    let (fill, fg) = if primary {
-        (if t.dark { mix(t.accent, rgb(255, 255, 255), 0.12 * hover) } else { mix(t.accent, rgb(0, 0, 0), 0.12 * hover) }, t.on_accent)
-    } else {
-        (mix(t.button, t.button_hover, hover), t.text)
-    };
+    let selected = mix(t.card_hover, t.accent, if t.dark { 0.10 } else { 0.08 });
+    let (fill, fg) = if primary { (mix(selected, t.card_hover, 0.10 * hover), t.text) }
+        else { (mix(t.button, t.card_hover, hover), t.text) };
     let (fill, fg) = if enabled { (fill, fg) } else { (mix(t.button, t.bg, 0.5), t.faint) };
     if primary && enabled {
-        b.rrect(x, y, w, h, 4.0 * s, fill, 1.0);
+        b.card(x, y, w, h, 7.0 * s, fill, mix(t.stroke, t.accent, 0.16));
     } else {
-        b.card(x, y, w, h, 4.0 * s, fill, t.stroke);
+        b.rrect(x, y, w, h, 7.0 * s, fill, 1.0);
     }
     let f = fonts.get((14.0 * s).round() as i32, 400, Face::Text);
     b.text(label, f, fg, r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);

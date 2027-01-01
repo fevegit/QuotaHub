@@ -47,6 +47,7 @@ fn level(w:Option<&Window>)->String{w.map(|v|format!("{}%",v.remaining_percent))
 fn severity(t:Theme,w:Option<&Window>,threshold:i32)->COLORREF{match w.map(|v|v.remaining_percent){Some(v) if v<=threshold=>t.red,Some(_)=>t.green,None=>t.faint}}
 fn label(i:usize)->&'static str{if i==0{"5-hour limit"}else{"Weekly limit"}}
 fn glyph(i:usize)->&'static str{motion::QUOTA_ICONS[i]}
+fn settings_icon(page:usize)->&'static str{match page{3=>"\u{e713}",4=>"\u{e753}",7=>"\u{e7f4}",8=>"\u{e962}",9=>"\u{e7ed}",6=>"\u{e81c}",10=>"\u{e790}",11=>"\u{e713}",_=>"\u{e946}"}}
 struct Draw<'a>{b:&'a mut Buffer,f:&'a mut Fonts,t:Theme,s:f32,ox:f32,mouse:Option<(f32,f32)>,reveal:f32}
 impl Draw<'_>{
  fn px(&self,v:f32)->f32{v*self.s}
@@ -56,11 +57,31 @@ impl Draw<'_>{
  fn text(&mut self,a:&str,x:f32,y:f32,w:f32,h:f32,size:f32,weight:i32,face:Face,c:COLORREF,flags:DRAW_TEXT_FORMAT){let r=self.rc(x,y,w,h);let f=self.f.get(self.px(size).round()as i32,weight,face);self.b.text(tr(a),f,c,r,flags|DT_END_ELLIPSIS);}
  fn tx(&mut self,a:&str,x:f32,y:f32,w:f32,h:f32,size:f32,weight:i32,c:COLORREF){self.text(a,x,y,w,h,size,weight,Face::Text,c,DT_LEFT|DT_SINGLELINE|DT_VCENTER)}
  fn right(&mut self,a:&str,x:f32,y:f32,w:f32,h:f32,size:f32,weight:i32,c:COLORREF){self.text(a,x,y,w,h,size,weight,Face::Display,c,DT_RIGHT|DT_SINGLELINE|DT_VCENTER)}
- fn card(&mut self,x:f32,y:f32,w:f32,h:f32){let s=self.s;self.b.card(self.px_x(x),y*s,w*s,h*s,8.*s,self.t.card,self.t.stroke)}
+ fn card(&mut self,x:f32,y:f32,w:f32,h:f32){let s=self.s;self.b.card(self.px_x(x),y*s,w*s,h*s,12.*s,self.t.card,self.t.stroke)}
  fn round(&mut self,x:f32,y:f32,w:f32,h:f32,r:f32,c:COLORREF){let s=self.s;self.b.rrect(self.px_x(x),y*s,w*s,h*s,r*s,c,1.)}
  fn line(&mut self,x:f32,y:f32,x2:f32,y2:f32,c:COLORREF){let s=self.s;self.b.line(self.px_x(x),y*s,self.px_x(x2),y2*s,s.max(1.),c,1.)}
  fn bar(&mut self,x:f32,y:f32,w:f32,h:f32,v:Option<&Window>,threshold:i32){self.round(x,y,w,h,h/2.,self.t.track);if let Some(v)=v{let n=w*v.remaining_percent as f32/100.;if n>0.{self.round(x,y,n,h,h/2.,severity(self.t,Some(v),threshold));}}}
  fn button(&mut self,label:&str,x:f32,y:f32,w:f32,h:f32,active:bool,enabled:bool){let r=self.rc(x,y,w,h);let hover=if enabled&&self.over(x,y,w,h){1.}else{0.};gui::button(self.b,self.f,&self.t,self.s,r,tr(label),active,hover,enabled);}
+ fn logo(&mut self,provider:usize,x:f32,y:f32,size:f32,color:COLORREF){let n=self.px(size).round().max(1.)as i32;win_card::draw_logo(self.b,provider,self.px_x(x).round()as i32,self.px(y).round()as i32,n,color);}
+ fn toggle(&mut self,label:&str,x:f32,y:f32,w:f32,h:f32,active:bool,enabled:bool){
+  let hover=enabled&&self.over(x,y,w,h);if hover{self.round(x,y,w,h,7.,self.t.card_hover);}
+  self.tx(label,x+3.,y,w-54.,h,13.,500,if enabled{self.t.text}else{self.t.faint});
+  let (sx,sy,sw,sh)=(x+w-39.,y+(h-18.)/2.,34.,18.);
+  let track=if active{gui::mix(self.t.card,self.t.green,0.38)}else{self.t.track};self.round(sx,sy,sw,sh,9.,track);
+  let kx=if active{sx+sw-16.}else{sx+2.};self.round(kx,sy+2.,14.,14.,7.,if active{self.t.green}else{self.t.faint});
+ }
+ fn segmented(&mut self,items:&[motion::SettingControl],selected:u32){
+  let Some(first)=items.first()else{return;};let x=items.iter().map(|b|b.x).fold(f32::INFINITY,f32::min);let right=items.iter().map(|b|b.x+b.w).fold(f32::NEG_INFINITY,f32::max);let y=first.y;let h=34.;
+  let r=self.rc(x,y,right-x,h);self.b.card(r.left as f32,r.top as f32,(r.right-r.left)as f32,(r.bottom-r.top)as f32,self.px(8.),self.t.button,self.t.stroke);
+  for item in items{let active=item.cmd==selected;let hover=self.over(item.x,item.y,item.w,h);if active||hover{let q=self.rc(item.x+2.,item.y+2.,item.w-4.,h-4.);self.b.rrect(q.left as f32,q.top as f32,(q.right-q.left)as f32,(q.bottom-q.top)as f32,self.px(6.),if active{self.t.button_hover}else{self.t.card_hover},1.);}
+   self.tx(item.label,item.x+4.,item.y,item.w-8.,h,13.,if active{600}else{400},if active{self.t.text}else{self.t.dim});
+  }
+ }
+ fn nav_item(&mut self,label:&str,icon:&str,x:f32,y:f32,w:f32,h:f32,active:bool){
+  let hover=self.over(x,y,w,h);if active||hover{self.round(x,y,w,h,7.,if active{self.t.button_hover}else{self.t.card_hover});}
+  self.text(icon,x+10.,y+1.,22.,h-2.,15.,400,Face::Icons,if active{self.t.accent}else{self.t.faint},DT_CENTER|DT_VCENTER|DT_SINGLELINE);
+  self.tx(label,x+40.,y+1.,w-48.,h-2.,13.,if active{600}else{400},if active{self.t.text}else{self.t.dim});
+ }
  fn stat(&mut self,x:f32,y:f32,w:f32,title:&str,value:&str,note:&str,icon:&str){let t=self.t;self.card(x,y,w,112.);self.round(x+15.,y+13.,27.,27.,7.,gui::mix(t.card,t.accent,0.16));self.text(icon,x+15.,y+13.,27.,27.,15.,400,Face::Icons,t.accent,DT_CENTER|DT_VCENTER|DT_SINGLELINE);self.tx(title,x+50.,y+13.,w-62.,27.,13.,400,t.dim);self.text(value,x+15.,y+43.,w-30.,32.,23.,600,Face::Display,t.text,DT_LEFT|DT_VCENTER|DT_SINGLELINE);self.text(note,x+15.,y+79.,w-30.,28.,12.,400,Face::Text,t.faint,DT_LEFT|DT_WORDBREAK);}
  // BatteryHub-style grid. Measured steps, dashed gaps and blue observed renewals.
  fn chart(&mut self,pts:&[Point],i:usize,span:i64,x:f32,y:f32,w:f32,h:f32,compact:bool,end:i64,projection:Option<forecast::Projection>){let t=self.t;let s=self.s;let axis=forecast::Axis::new(end,span,projection.is_some());let start=axis.start;let l=x+if compact{0.}else{40.};let r=x+w;let top=y+5.;let bottom=y+h-20.;let xp=|p:i64|l+(r-l)*axis.fraction(p);let historical_right=xp(end);let limit=l+(historical_right-l)*self.reveal.clamp(0.,1.);let yp=|p:i32|bottom-(bottom-top)*p as f32/100.;for v in [0,25,50,75,100]{let yy=yp(v);self.line(l,yy,r,yy,if v%50==0{t.stroke}else{gui::mix(t.card,t.stroke,0.5)});if !compact&&v%50==0{self.right(&format!("{v}%"),x,yy-8.,33.,16.,11.,400,t.faint);}}
@@ -141,29 +162,29 @@ fn dashboard_multi(c:&mut Draw,d:&Data,end:i64,l:motion::DashboardLayout,provide
  let cardw=(l.width-72.)/2.;
  for provider in 0..2 {
   let x=28.+provider as f32*(cardw+16.);let snap=providers[provider].as_ref();let name=if provider==0{"Codex"}else{"Claude"};
-  c.card(x,88.,cardw,270.);c.text(if provider==0{"\u{e916}"}else{"\u{e787}"},x+18.,102.,32.,32.,21.,400,Face::Icons,t.accent,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
-  c.tx(name,x+58.,102.,cardw-76.,32.,20.,600,t.text);c.tx(snap.and_then(|s|s.plan.as_deref()).unwrap_or("Quota unavailable"),x+58.,132.,cardw-76.,20.,12.,400,t.dim);
+  c.card(x,88.,cardw,270.);c.logo(provider,x+18.,102.,24.,t.text);
+  c.tx(name,x+52.,102.,cardw-70.,32.,20.,600,t.text);c.tx(snap.and_then(|s|s.plan.as_deref()).unwrap_or("Quota unavailable"),x+52.,132.,cardw-70.,20.,12.,400,t.dim);
   for index in 0..2 {
    let y=176.+index as f32*60.;let w=snap.and_then(|s|if index==0{s.five_hour.as_ref()}else{s.weekly.as_ref()});
    c.tx(if index==0{"5-hour"}else{"Weekly"},x+18.,y,92.,24.,13.,500,t.dim);
-   c.right(&w.map(|v|format!("{}%",v.remaining_percent)).unwrap_or_else(||"—".into()),x+cardw-96.,y-2.,78.,28.,20.,600,severity(t,w,d.settings.threshold));
+   c.right(&w.map(|v|format!("{}%",v.remaining_percent)).unwrap_or_else(||"—".into()),x+cardw-102.,y-4.,84.,32.,24.,600,severity(t,w,d.settings.threshold));
    c.bar(x+18.,y+29.,cardw-36.,6.,w,d.settings.threshold);
-   c.tx(&w.and_then(|v|v.reset_at_unix).map(|r|format!("Resets {}",clock(r,"%d %b, %H:%M"))).unwrap_or_else(||"Reset time unavailable".into()),x+18.,y+37.,cardw-36.,20.,11.,400,t.dim);
+   c.tx(&w.and_then(|v|v.reset_at_unix).map(|r|format!("Resets {}",clock(r,"%d %b, %H:%M"))).unwrap_or_else(||"Reset time unavailable".into()),x+18.,y+37.,cardw-36.,20.,12.,400,t.dim);
   }
   let credits=snap.and_then(|s|s.available_reset_credits).map(|n|format!("{n} banked resets")).unwrap_or_else(||"Banked resets unavailable".into());
-  c.tx(&credits,x+18.,326.,cardw-36.,22.,12.,500,t.text);
+  c.tx(&credits,x+18.,326.,cardw-36.,22.,13.,500,t.text);
   let pts=&points[provider];let series=summary_series(pts,1,end,120);
   c.card(x,378.,cardw,220.);c.tx("Weekly history",x+18.,392.,230.,24.,14.,600,t.text);c.tx(if series.is_empty(){"No readings yet"}else{"Observed remaining"},x+cardw-175.,392.,160.,24.,11.,400,t.dim);
   let left=x+34.;let right=x+cardw-18.;let top=432.;let bottom=554.;
-  for pct in [0,50,100]{let yy=bottom-(bottom-top)*pct as f32/100.;c.line(left,yy,right,yy,t.stroke);c.right(&format!("{pct}%"),x+2.,yy-8.,27.,16.,9.,400,t.faint);}
-  if series.len()>1 {let first=series[0].0;let last=series.last().unwrap().0.max(first+1);let mut prev=None;for (at,val) in series {let px=left+(right-left)*(at-first)as f32/(last-first)as f32;let py=bottom-(bottom-top)*val as f32/100.;if let Some((ax,ay))=prev{c.line(ax,ay,px,py,t.accent);}prev=Some((px,py));}}
+  for pct in [0,50,100]{let yy=bottom-(bottom-top)*pct as f32/100.;c.line(left,yy,right,yy,t.stroke);c.right(&format!("{pct}%"),x+2.,yy-8.,27.,16.,10.,400,t.faint);}
+  if series.len()>1 {let first=series[0].0;let last=series.last().unwrap().0.max(first+1);let mut prev=None;for (at,val) in series {let px=left+(right-left)*(at-first)as f32/(last-first)as f32;let py=bottom-(bottom-top)*val as f32/100.;if let Some((ax,ay))=prev{c.line(ax,ay,px,py,t.green);}prev=Some((px,py));}}
  }
  let alerts=quotahub::reset_alerts::view().entries;let start=alerts.len().saturating_sub(2);c.tx("Reset Alerts",28.,620.,170.,24.,15.,600,t.text);
- if alerts.is_empty(){c.tx("No recent reset alerts",192.,620.,500.,24.,12.,400,t.dim);}else{for (row,e) in alerts[start..].iter().enumerate(){let provider=if e.provider==0{"Codex"}else{"Claude"};let state=if e.is_local_account_event(){"Applied in your account"}else if e.is_public_application(){"Applied publicly"}else{"Announced"};c.tx(&format!("{provider} · {}",tr(state)),192.+row as f32*286.,620.,278.,24.,12.,500,t.text);}}
+ if alerts.is_empty(){c.tx("No recent reset alerts",192.,620.,500.,24.,13.,400,t.dim);}else{for (row,e) in alerts[start..].iter().enumerate(){let provider=if e.provider==0{"Codex"}else{"Claude"};let state=if e.is_local_account_event(){"Applied in your account"}else if e.is_public_application(){"Applied publicly"}else{"Announced"};c.tx(&format!("{provider} · {}",tr(state)),192.+row as f32*286.,620.,278.,24.,13.,500,t.text);}}
 }
-fn dashboard(c:&mut Draw,d:&Data,i:usize,tab:usize,range:usize,underline:f32,end:i64,l:motion::DashboardLayout,providers:&[Option<Snapshot>;2],provider_points:&[std::sync::Arc<Vec<Point>>;2]){if tab>=3{settings_page(c,d,tab);return;}if tab==0{dashboard_multi(c,d,end,l,providers,provider_points);return;}let t=c.t;let v=d.window(i);let threshold=d.settings.threshold_for(i);let color=severity(t,v,threshold);for n in 0..2{let x=28.+n as f32*152.;let active=i==n;let hot=c.over(x,18.,140.,34.);let fill=if active{gui::mix(t.card,t.accent,0.20)}else if hot{t.button_hover}else{t.card};c.round(x,18.,140.,34.,17.,fill);c.text(glyph(n),x+10.,18.,22.,34.,15.,400,Face::Icons,if active{t.accent}else{t.dim},DT_CENTER|DT_VCENTER|DT_SINGLELINE);c.tx(label(n),x+30.,18.,108.,34.,12.,500,if active{t.accent}else{t.dim});}c.button("Settings",600.+l.delta(),18.,102.,34.,false,true);c.button(if d.busy{"Refreshing…"}else{"Refresh"},710.+l.delta(),18.,102.,34.,false,!d.busy);
- let s=c.s;c.b.circle(58.*s,104.*s,25.*s,gui::mix(t.card,t.accent,0.18),1.);c.b.arc(58.*s,104.*s,28.*s,4.*s,1.,t.track,1.);if let Some(v)=v{c.b.arc(58.*s,104.*s,28.*s,4.*s,v.remaining_percent as f32/100.,color,1.);}c.text(glyph(i),30.,76.,56.,56.,23.,400,Face::Icons,t.accent,DT_CENTER|DT_VCENTER|DT_SINGLELINE);c.text(label(i),106.,70.,l.width-340.,40.,28.,600,Face::Display,t.text,DT_LEFT|DT_SINGLELINE|DT_VCENTER);c.tx(&format!("{} · {}",d.plan(),d.settings.provider.name()),107.,110.,l.width-341.,24.,14.,400,t.dim);c.tx(d.state(),107.,136.,l.width-341.,21.,12.,400,if d.state()=="Connected"{t.green}else{t.faint});c.right(&level(v),620.+l.delta(),70.,192.,48.,36.,600,if v.is_some_and(|v|v.remaining_percent<=threshold){t.red}else{t.text});c.right("Remaining",620.+l.delta(),115.,192.,24.,13.,400,t.dim);c.bar(662.+l.delta(),145.,150.,6.,v,threshold);
- for (n,txt) in ["Overview","History","Statistics"].iter().enumerate(){let x=28.+n as f32*102.;if c.over(x,174.,102.,36.){c.round(x,174.,100.,33.,5.,t.button_hover);}c.tx(txt,x+8.,174.,90.,32.,14.,if tab==n{600}else{400},if tab==n{t.text}else{t.dim});}c.line(28.,211.,l.right(),211.,t.stroke);c.round(underline,207.,76.,3.,1.5,t.accent);if matches!(tab,1|2){let(x,y,w,h)=l.export_button();c.button("Export CSV",x,y,w,h,false,export::available(&d.points,end));}
+fn dashboard(c:&mut Draw,d:&Data,i:usize,tab:usize,range:usize,underline:f32,end:i64,l:motion::DashboardLayout,providers:&[Option<Snapshot>;2],provider_points:&[std::sync::Arc<Vec<Point>>;2]){if tab>=3{settings_page(c,d,tab);return;}if tab==0{dashboard_multi(c,d,end,l,providers,provider_points);return;}let t=c.t;let v=d.window(i);let threshold=d.settings.threshold_for(i);let color=severity(t,v,threshold);for n in 0..2{let x=28.+n as f32*152.;let active=i==n;let hot=c.over(x,18.,140.,34.);let fill=if active{gui::mix(t.card,t.accent,0.20)}else if hot{t.button_hover}else{t.card};c.round(x,18.,140.,34.,17.,fill);c.logo(n,x+9.,27.,16.,if active{t.text}else{t.dim});c.tx(label(n),x+31.,18.,102.,34.,12.,if active{600}else{500},if active{t.text}else{t.dim});}c.button("Settings",600.+l.delta(),18.,102.,34.,false,true);c.button(if d.busy{"Refreshing…"}else{"Refresh"},710.+l.delta(),18.,102.,34.,false,!d.busy);
+ let s=c.s;c.b.circle(58.*s,104.*s,25.*s,gui::mix(t.card,t.accent,0.10),1.);c.b.arc(58.*s,104.*s,28.*s,4.*s,1.,t.track,1.);if let Some(v)=v{c.b.arc(58.*s,104.*s,28.*s,4.*s,v.remaining_percent as f32/100.,color,1.);}c.logo(i,42.,88.,32.,t.text);c.text(label(i),106.,70.,l.width-340.,40.,28.,600,Face::Display,t.text,DT_LEFT|DT_SINGLELINE|DT_VCENTER);c.tx(&format!("{} · {}",d.plan(),d.settings.provider.name()),107.,110.,l.width-341.,24.,14.,400,t.dim);c.tx(d.state(),107.,136.,l.width-341.,21.,12.,400,if d.state()=="Connected"{t.green}else{t.faint});c.right(&level(v),620.+l.delta(),70.,192.,48.,36.,600,if v.is_some_and(|v|v.remaining_percent<=threshold){t.red}else{t.text});c.right("Remaining",620.+l.delta(),115.,192.,24.,13.,400,t.dim);c.bar(662.+l.delta(),145.,150.,6.,v,threshold);
+ c.round(28.,174.,306.,36.,8.,t.button);for (n,txt) in ["Overview","History","Statistics"].iter().enumerate(){let x=28.+n as f32*102.;let active=tab==n;let hover=c.over(x,174.,102.,36.);if active||hover{c.round(x+2.,176.,98.,32.,6.,if active{t.button_hover}else{t.card_hover});}c.tx(txt,x+6.,174.,90.,36.,13.,if active{600}else{400},if active{t.text}else{t.dim});}c.line(28.,211.,l.right(),211.,t.stroke);c.round(underline,207.,76.,3.,1.5,t.accent);if matches!(tab,1|2){let(x,y,w,h)=l.export_button();c.button("Export CSV",x,y,w,h,false,export::available(&d.points,end));}
  let reset=v.and_then(|v|v.reset_at_unix);let rs=reset.map(|r|clock(r,"%d %b, %H:%M:%S")).unwrap_or_else(||"Unavailable".into());let used=v.map(|v|format!("{}%",v.used_percent)).unwrap_or_else(||"—".into());let count=d.points.iter().filter(|p|p.remaining[i].is_some()).count();
  if tab==0{let (eta,eta_note)=forecast_label(d,i,end);let values=[("Until reset",remain(reset),rs.clone(),"\u{e916}"),("Quota used",used,(if d.settings.provider==quotahub::provider::Provider::Claude{"Reported by Claude"}else{"Reported by Codex"}).into(),"\u{e9d2}"),("Est. time left",eta,eta_note,"\u{e787}"),("Readings",count.to_string(),d.history_label().into(),"\u{e9f9}")];for (n,(title,val,note,ico))in values.iter().enumerate(){let (x,y,w)=l.stat(n);c.stat(x,y,w,title,val,note,ico);}}
  if tab==2{let start=d.points.partition_point(|p|p.at<end.saturating_sub(statistics::PERIOD*statistics::DAYS as i64));let stop=d.points.partition_point(|p|p.at<=end);let st=observed(&d.points[start.min(stop)..stop],i);let fmt=|v:Option<i32>|v.map(|n|format!("{n}%")).unwrap_or_else(||"—".into());let values=[("Minimum",fmt(st.minimum),"Observed remaining".to_string(),"\u{e74b}"),("Maximum",fmt(st.maximum),"Observed remaining".into(),"\u{e74a}"),("Observed drop",st.drop_pp.map(|n|format!("{n} pp")).unwrap_or_else(||"—".into()),"Across valid samples".into(),"\u{e9d2}"),("Readings",st.count.to_string(),d.history_label().into(),"\u{e9f9}")];for (n,(title,val,note,ico))in values.iter().enumerate(){let (x,y,w)=l.stat(n);c.stat(x,y,w,title,val,note,ico);}}
@@ -172,7 +193,8 @@ fn dashboard(c:&mut Draw,d:&Data,i:usize,tab:usize,range:usize,underline:f32,end
 fn control_enabled(hit:motion::DashHit,d:&Data)->bool{match hit{motion::DashHit::ExportCsv=>export::available(&d.points,now()),motion::DashHit::Preference(quotahub::startup::COMMAND)=>d.startup.can_toggle(),motion::DashHit::Preference(45|46|47)=>d._xaml,motion::DashHit::Preference(110)=>d.settings.counters[0]!=Default::default(),motion::DashHit::Preference(126)=>d.settings.counters[1]!=Default::default(),_=>true}}
 fn settings_page(c:&mut Draw,d:&Data,tab:usize){let t=c.t;let a=d.settings;let l=a.layout;
  c.button("‹  Dashboard",28.,18.,120.,34.,false,true);c.tx("Settings",28.,48.,130.,28.,21.,600,t.text);c.round(18.,76.,144.,516.,8.,t.card);
- for (i,label) in motion::SETTINGS_ITEMS.iter().enumerate(){let y=82.+i as f32*56.;c.button(label,26.,y,128.,42.,motion::SETTINGS_PAGES[i]==tab,true);}
+ for (i,label) in motion::SETTINGS_ITEMS.iter().enumerate(){let y=82.+i as f32*56.;c.nav_item(label,settings_icon(motion::SETTINGS_PAGES[i]),26.,y,128.,42.,motion::SETTINGS_PAGES[i]==tab);}
+ for y in [299.,411.]{c.line(34.,y,146.,y,t.stroke);}
  c.ox=170.;
  if (4..=5).contains(&tab){c.button("5-hour",44.,18.,112.,34.,tab==4,true);c.button("Weekly",164.,18.,112.,34.,tab==5,true);c.tx("Provider preferences",296.,18.,440.,34.,20.,600,t.text);}
  if tab==6 {
@@ -180,7 +202,7 @@ fn settings_page(c:&mut Draw,d:&Data,tab:usize){let t=c.t;let a=d.settings;let l
   c.card(28.,68.,393.,510.);c.card(428.,68.,384.,510.);
   c.tx("Reset Alerts",44.,78.,350.,28.,18.,600,t.text);
   c.tx("Private relay",444.,78.,350.,28.,18.,600,t.text);
-  for b in motion::RESET_CONTROLS {c.button(b.label,b.x,b.y,b.w,34.,match b.cmd{200=>cfg.enabled,201=>cfg.reminders,207=>cfg.public_feed,208=>!cfg.disabled[0],209=>!cfg.disabled[1],_=>false},true);}
+  for b in motion::RESET_CONTROLS {let active=match b.cmd{200=>cfg.enabled,201=>cfg.reminders,207=>cfg.public_feed,208=>!cfg.disabled[0],209=>!cfg.disabled[1],_=>false};if matches!(b.cmd,200|201|207|208|209){c.toggle(tr(b.label),b.x,b.y,b.w,34.,active,true);}else{c.button(tr(b.label),b.x,b.y,b.w,34.,false,true);}}
   for (i,sound) in cfg.sounds.iter().enumerate() {
    let name=sound.as_deref().and_then(|p|std::path::Path::new(p).file_name()).map(|n|n.to_string_lossy().chars().take(24).collect::<String>()).unwrap_or_else(||"System sound".into());
    c.tx(&name,44.+i as f32*182.,188.,170.,24.,12.,400,t.dim);
@@ -190,7 +212,7 @@ fn settings_page(c:&mut Draw,d:&Data,tab:usize){let t=c.t;let a=d.settings;let l
   let heartbeat=v.heartbeat.map(|t|chrono::Utc::now().timestamp().saturating_sub(t)<=900).unwrap_or(false);
   for (i,y) in [365.,435.].into_iter().enumerate() {
    let volume=cfg.volume(i);
-   c.tx(&format!("{} volume: {volume}%",if i==0{"OpenAI"}else{"Claude"}),44.,y,350.,22.,13.,600,t.text);
+   c.tx(&format!("{} volume: {volume}%",if i==0{"Codex"}else{"Claude"}),44.,y,350.,22.,13.,600,t.text);
    c.round(44.,y+26.,352.,8.,4.,t.bg);
    if volume>0 {c.round(44.,y+26.,352.*volume as f32/100.,8.,4.,t.accent);}
    c.round(40.+344.*volume as f32/100.,y+21.,16.,18.,8.,t.accent);
@@ -204,7 +226,7 @@ fn settings_page(c:&mut Draw,d:&Data,tab:usize){let t=c.t;let a=d.settings;let l
   let countdown=next.map(|t|{let s=t-now;format!("{} - {}h {}m",local(t),s/3600,(s%3600)/60)}).unwrap_or_else(||"No dated reset announced".into());
   c.tx(&countdown,444.,330.,350.,24.,13.,400,t.dim);
   for (i,e) in v.entries.iter().rev().skip(v.page*3).take(3).enumerate() {
-   let label=if e.provider==0{"OpenAI"}else{"Claude"};
+   let label=if e.provider==0{"Codex"}else{"Claude"};
    let summary=e.message.lines().next().unwrap_or("").chars().take(38).collect::<String>();
    let local=e.is_local_account_event();
    let applied=e.is_public_application();
@@ -217,33 +239,34 @@ fn settings_page(c:&mut Draw,d:&Data,tab:usize){let t=c.t;let a=d.settings;let l
   return;
  }
  if tab==7 || tab==8 {
-  c.card(28.,68.,393.,532.);c.card(428.,68.,384.,532.);
+  c.card(28.,68.,393.,480.);c.card(428.,68.,384.,480.);
   let controls=if tab==7{motion::WIDGET_CONTROLS}else{motion::HOVER_CONTROLS};
   for b in controls {
    let active=match b.cmd{540=>a.provider_widget,541=>a.unified_hover,542=>a.hover_graphs,543=>a.hover_resets,544=>a.widget_reset_indicator,545..=546=>a.widget_visible[(b.cmd-545)as usize],547..=548=>a.hover_providers[(b.cmd-547)as usize],550..=557=>a.widget_modes[((b.cmd-550)/4)as usize]==((b.cmd-550)%4)as u8,_=>false};
-   c.button(b.label,b.x,b.y,b.w,34.,active,true);
+   if b.cmd>=550&&b.cmd<=557{continue;}if b.cmd<=549{c.toggle(b.label,b.x,b.y,b.w,34.,active,true);}else{c.button(b.label,b.x,b.y,b.w,34.,active,true);}
   }
   if tab==7 {
+   c.segmented(&motion::WIDGET_CONTROLS[3..7],550+a.widget_modes[0]as u32);c.segmented(&motion::WIDGET_CONTROLS[7..11],554+a.widget_modes[1]as u32);
    for (y,label) in [(82.,"Provider widget"),(160.,"Providers"),(238.,"Codex"),(316.,"Claude")] {c.tx(label,44.,y,350.,24.,14.,600,t.text);}
-   c.tx("Live preview",444.,82.,350.,28.,18.,600,t.text);c.round(444.,116.,350.,154.,8.,t.bg);
+   c.tx("Live preview",444.,82.,350.,28.,18.,600,t.text);c.round(444.,116.,350.,204.,10.,t.bg);
    let stacked=a.layout.stacked();
    for i in 0..2 {if a.widget_visible[i] {
     let v=d.providers[i].as_ref();let values=[v.and_then(|s|s.five_hour.as_ref()).map(|w|w.remaining_percent),v.and_then(|s|s.weekly.as_ref()).map(|w|w.remaining_percent)];
     let mode=a.widget_modes[i];let shown:Vec<usize>=match mode{0=>vec![0],1=>vec![1],2=>vec![if values[0].unwrap_or(101)<=values[1].unwrap_or(101){0}else{1}],_=>vec![0,1]};
-    let x=if stacked{454.}else{454.+i as f32*165.};let y=if stacked{113.+i as f32*78.}else{124.};let width:f32=if stacked{205.}else{78.};let bx=x+if stacked{30.}else{25.};
-    c.text(if i==0{"\u{e916}"}else{"\u{e787}"},x,y,20.,22.,14.,400,Face::Icons,t.accent,DT_CENTER|DT_VCENTER|DT_SINGLELINE);c.tx(if i==0{"Codex"}else{"Claude"},x+23.,y,125.,22.,12.,600,t.text);
-    for (row,j) in shown.into_iter().enumerate(){let yy=y+if stacked{25.+row as f32*18.}else{25.+row as f32*18.};c.tx(if j==0{"5h"}else{"7d"},bx,yy,22.,15.,9.,400,t.dim);let barx=bx+25.;let bw=(width-70.).max(42.);c.round(barx,yy+5.,bw,5.,3.,t.track);if let Some(n)=values[j]{if n>0{c.round(barx,yy+5.,bw*n as f32/100.,5.,3.,if n<=a.threshold{t.red}else{t.accent});}c.right(&format!("{n}%"),barx+bw+2.,yy-1.,35.,17.,10.,600,t.text);}else{c.right("—",barx+bw+2.,yy-1.,35.,17.,10.,500,t.dim);}}
-    let credits=v.and_then(|s|s.available_reset_credits).map(|n|format!("{n} banked")).unwrap_or_else(||"Credits n/a".into());c.tx(&credits,x,y+61.,if stacked{205.}else{150.},16.,9.,400,t.dim);
+    let x=if stacked{454.}else{454.+i as f32*165.};let y=if stacked{119.+i as f32*94.}else{133.};let width:f32=if stacked{205.}else{78.};let bx=x+if stacked{30.}else{25.};
+    c.logo(i,x,y+1.,20.,t.text);c.tx(if i==0{"Codex"}else{"Claude"},x+27.,y,125.,24.,13.,600,t.text);
+    for (row,j) in shown.into_iter().enumerate(){let yy=y+if stacked{27.+row as f32*20.}else{27.+row as f32*20.};c.tx(if j==0{"5h"}else{"7d"},bx,yy,22.,16.,10.,400,t.dim);let barx=bx+25.;let bw=(width-70.).max(42.);c.round(barx,yy+6.,bw,6.,3.,t.track);if let Some(n)=values[j]{if n>0{c.round(barx,yy+6.,bw*n as f32/100.,6.,3.,if n<=a.threshold{t.red}else{t.accent});}c.right(&format!("{n}%"),barx+bw+2.,yy-1.,35.,18.,11.,600,t.text);}else{c.right("—",barx+bw+2.,yy-1.,35.,18.,11.,500,t.dim);}}
+    let credits=v.and_then(|s|s.available_reset_credits).map(|n|format!("{n} banked")).unwrap_or_else(||"Credits n/a".into());c.tx(&credits,x,y+68.,if stacked{205.}else{150.},18.,10.,400,t.dim);
    }}
   } else {
    for (y,label) in [(82.,"Unified hover"),(160.,"Providers"),(238.,"History graphs and resets")] {c.tx(label,44.,y,350.,24.,14.,600,t.text);}
-   c.tx("Live preview",444.,82.,350.,28.,18.,600,t.text);c.round(444.,116.,350.,214.,10.,t.bg);
-   for i in 0..2 {if a.hover_providers[i]{let x=458.+i as f32*165.;let v=d.providers[i].as_ref();c.text(if i==0{"\u{e916}"}else{"\u{e787}"},x,128.,22.,24.,15.,400,Face::Icons,t.accent,DT_CENTER|DT_VCENTER|DT_SINGLELINE);c.tx(if i==0{"Codex"}else{"Claude"},x+27.,128.,130.,24.,13.,600,t.text);for j in 0..2{let y=162.+j as f32*45.;let w=v.and_then(|s|if j==0{s.five_hour.as_ref()}else{s.weekly.as_ref()});c.tx(if j==0{"5h"}else{"7d"},x,y,24.,18.,10.,400,t.dim);c.right(&level(w),x+108.,y-2.,43.,20.,12.,600,t.text);c.bar(x,y+21.,150.,5.,w,a.threshold);}}}
-   for i in 0..2 {if a.hover_providers[i]{let x=458.+i as f32*165.;let v=d.providers[i].as_ref();let reset=v.and_then(|s|s.weekly.as_ref()).and_then(|w|w.reset_at_unix).map(|r|clock(r,"%d %b, %H:%M")).unwrap_or_else(||"No renewal time".into());let credits=v.and_then(|s|s.available_reset_credits).map(|n|format!("{n} credits")).unwrap_or_else(||"Credits unavailable".into());c.tx(&format!("{credits} · {reset}"),x,236.,158.,18.,9.,400,t.dim);
-    if a.hover_graphs{let left=x;let right=x+150.;let top=264.;let bottom=286.;c.line(left,top,right,top,t.stroke);c.line(left,bottom,right,bottom,t.stroke);let series=summary_series(&d.provider_points[i],1,now(),70);let start=now().saturating_sub(7*86400);let mut prev=None;for (at,value) in series{let px=left+(right-left)*(at-start)as f32/(7.*86400.);let py=bottom-(bottom-top)*value as f32/100.;if let Some((ax,ay))=prev{c.line(ax,ay,px,py,t.accent);}prev=Some((px,py));}}
+   c.tx("Live preview",444.,82.,350.,28.,18.,600,t.text);c.round(444.,116.,350.,240.,10.,t.bg);
+   for i in 0..2 {if a.hover_providers[i]{let x=458.+i as f32*165.;let v=d.providers[i].as_ref();c.logo(i,x,131.,20.,t.text);c.tx(if i==0{"Codex"}else{"Claude"},x+27.,128.,130.,24.,13.,600,t.text);for j in 0..2{let y=162.+j as f32*45.;let w=v.and_then(|s|if j==0{s.five_hour.as_ref()}else{s.weekly.as_ref()});c.tx(if j==0{"5h"}else{"7d"},x,y,24.,18.,11.,400,t.dim);c.right(&level(w),x+108.,y-2.,43.,20.,13.,600,t.text);c.bar(x,y+21.,150.,6.,w,a.threshold);}}}
+   for i in 0..2 {if a.hover_providers[i]{let x=458.+i as f32*165.;let v=d.providers[i].as_ref();let reset=v.and_then(|s|s.weekly.as_ref()).and_then(|w|w.reset_at_unix).map(|r|clock(r,"%d %b, %H:%M")).unwrap_or_else(||"No renewal time".into());let credits=v.and_then(|s|s.available_reset_credits).map(|n|format!("{n} credits")).unwrap_or_else(||"Credits unavailable".into());c.tx(&format!("{credits} · {reset}"),x,236.,158.,18.,10.,400,t.dim);
+    if a.hover_graphs{let left=x;let right=x+150.;let top=264.;let bottom=310.;c.line(left,top,right,top,t.stroke);c.line(left,bottom,right,bottom,t.stroke);let series=summary_series(&d.provider_points[i],1,now(),70);let start=now().saturating_sub(7*86400);let mut prev=None;for (at,value) in series{let px=left+(right-left)*(at-start)as f32/(7.*86400.);let py=bottom-(bottom-top)*value as f32/100.;if let Some((ax,ay))=prev{c.line(ax,ay,px,py,t.green);}prev=Some((px,py));}}
    }}
-   c.tx(if a.hover_graphs{"7-day observed quota history"}else{"History graph hidden"},458.,290.,315.,16.,10.,400,t.dim);
-   c.tx(if a.hover_resets{"Reset Alerts · account and public events"}else{"Reset Alerts hidden"},458.,307.,315.,16.,10.,400,t.dim);
+   c.tx(if a.hover_graphs{"7-day observed quota history"}else{"History graph hidden"},458.,314.,315.,18.,11.,400,t.dim);
+   c.tx(if a.hover_resets{"Reset Alerts · account and public events"}else{"Reset Alerts hidden"},458.,334.,315.,18.,11.,400,t.dim);
   }
   return;
  }
@@ -254,7 +277,7 @@ fn settings_page(c:&mut Draw,d:&Data,tab:usize){let t=c.t;let a=d.settings;let l
   if tab==9 {
    let cfg=quotahub::reset_alerts::Config::load();let relay=quotahub::reset_alerts::view();
    c.tx("Quota notifications",48.,142.,330.,24.,15.,600,t.text);
-   c.button("Low quota alerts",48.,180.,180.,36.,a.alerts,true);c.button("Renewal alerts",244.,180.,180.,36.,a.reset_alerts,true);
+   c.toggle("Low quota alerts",48.,180.,180.,36.,a.alerts,true);c.toggle("Renewal alerts",244.,180.,180.,36.,a.reset_alerts,true);
    c.tx("Persistent Windows notifications",48.,236.,330.,22.,13.,500,t.text);
    c.tx("Provider sounds",48.,270.,150.,20.,12.,400,t.dim);
    for(i,y) in [(0,298.),(1,326.)]{let sound=cfg.sounds[i].as_deref().and_then(|p|std::path::Path::new(p).file_name()).map(|n|n.to_string_lossy()).unwrap_or_else(||"System sound".into());c.tx(&format!("{} · {sound}",if i==0{"Codex"}else{"Claude"}),48.,y,360.,22.,12.,400,t.text);}
@@ -265,17 +288,17 @@ fn settings_page(c:&mut Draw,d:&Data,tab:usize){let t=c.t;let a=d.settings;let l
   } else if tab==10 {
    c.tx("Windows theme",48.,142.,330.,24.,15.,600,t.text);c.tx("System colors · per-monitor DPI · monitor-aware placement",48.,174.,650.,22.,13.,400,t.dim);
    for (i,(label,color)) in [("Window",t.bg),("Surface",t.card),("Accent",t.accent),("Text",t.text)].into_iter().enumerate(){let x=48.+i as f32*104.;c.round(x,222.,82.,54.,8.,color);c.tx(label,x,282.,82.,20.,11.,400,t.dim);}
-   c.button("Animations",48.,340.,180.,36.,a.animations,true);c.tx("Animation also respects the Windows accessibility setting.",48.,390.,560.,24.,12.,400,t.dim);
+   c.toggle("Animations",48.,340.,180.,36.,a.animations,true);c.tx("Animation also respects the Windows accessibility setting.",48.,390.,560.,24.,12.,400,t.dim);
    c.tx("Live component preview",468.,142.,300.,24.,15.,600,t.text);c.round(468.,180.,296.,176.,8.,t.bg);
-   c.tx("Codex",486.,196.,180.,20.,13.,600,t.text);c.bar(486.,226.,250.,8.,d.providers[0].as_ref().and_then(|s|s.weekly.as_ref()),a.threshold);
-   c.tx("Claude",486.,254.,180.,20.,13.,600,t.text);c.bar(486.,284.,250.,8.,d.providers[1].as_ref().and_then(|s|s.weekly.as_ref()),a.threshold);
+   c.logo(0,486.,196.,16.,t.text);c.tx("Codex",510.,196.,180.,20.,13.,600,t.text);c.bar(486.,226.,250.,8.,d.providers[0].as_ref().and_then(|s|s.weekly.as_ref()),a.threshold);
+   c.logo(1,486.,254.,16.,t.text);c.tx("Claude",510.,254.,180.,20.,13.,600,t.text);c.bar(486.,284.,250.,8.,d.providers[1].as_ref().and_then(|s|s.weekly.as_ref()),a.threshold);
    c.tx("Preview uses the same palette and quota components as the dashboard.",486.,316.,250.,32.,11.,400,t.dim);
   } else if tab==11 {
    c.tx("Refresh and local storage",48.,142.,350.,24.,15.,600,t.text);
    c.tx(&format!("Provider refresh · {} seconds",a.interval_secs),48.,178.,350.,22.,13.,400,t.text);
    c.tx(&format!("History · {} readings",d.points.len()),48.,208.,350.,22.,13.,400,t.text);
    c.tx(if a.keep_history{"Quota history retained locally for seven days."}else{"History persistence is disabled."},48.,238.,350.,40.,12.,400,t.dim);
-   c.button("Adaptive refresh",48.,300.,180.,36.,a.adaptive_refresh,true);c.button("Save history",244.,300.,180.,36.,a.keep_history,true);
+   c.toggle("Adaptive refresh",48.,300.,180.,36.,a.adaptive_refresh,true);c.toggle("Save history",244.,300.,180.,36.,a.keep_history,true);
    c.tx("Provider queries run away from the window thread.",468.,142.,300.,42.,14.,500,t.text);
    c.tx("No extra background service is required on Windows. The relay is independent and remains on Proxmox.",468.,202.,300.,70.,12.,400,t.dim);
    c.tx(&format!("Current state · {}",d.state()),468.,300.,300.,24.,13.,400,t.text);
@@ -289,7 +312,11 @@ fn settings_page(c:&mut Draw,d:&Data,tab:usize){let t=c.t;let a=d.settings;let l
  }
  c.card(28.,68.,393.,532.);c.card(428.,68.,384.,532.);
  for (x,y,label) in [(44.,82.,"Layout"),(44.,160.,"Default counter style"),(44.,238.,"Default percentage"),(44.,316.,"Arrangement"),(44.,394.,"Hover"),(44.,472.,"Position"),(444.,82.,"Refresh interval"),(444.,160.,"Local history"),(626.,160.,"Dashboard monitor"),(444.,238.,"Notifications"),(444.,316.,"Default low quota threshold")]{c.tx(label,x,y,350.,24.,14.,600,t.text);}
- for b in motion::CONTROLS{let active=match b.cmd{40=>!l.individual&&!l.vertical,41=>l.stacked(),42=>l.individual,48=>l.icons,49=>!l.icons,50=>!a.show_used,51=>a.show_used,44=>l.reverse,45=>!l.unlocked,11=>a.hover,15=>a.animations,12=>a.keep_history,13=>a.alerts,14=>a.reset_alerts,24=>a.adaptive_refresh,quotahub::startup::COMMAND=>d.startup.registered==Some(true),20..=23=>a.interval_secs==[30,60,120,300][(b.cmd-20)as usize],25..=27=>a.threshold==[5,10,25][(b.cmd-25)as usize],_=>false};if b.cmd==quotahub::monitor::COMMAND{let label=if a.dashboard_display==0{tr("Follow cursor").to_string()}else{format!("DISPLAY{}",a.dashboard_display)};c.button(&label,b.x,b.y,b.w,34.,a.dashboard_display!=0,true);}else{c.button(b.label,b.x,b.y,b.w,34.,active,control_enabled(motion::DashHit::Preference(b.cmd),d));}}
+ let refresh=match a.interval_secs{30=>20,60=>21,120=>22,_=>23};let threshold=25+[5,10,25].iter().position(|v|*v==a.threshold).unwrap_or(1)as u32;
+ c.segmented(&motion::CONTROLS[0..3],if l.individual{42}else if l.stacked(){41}else{40});
+ c.segmented(&motion::CONTROLS[3..5],if l.icons{48}else{49});c.segmented(&motion::CONTROLS[5..7],if a.show_used{51}else{50});
+ c.segmented(&motion::CONTROLS[13..17],refresh);c.segmented(&motion::CONTROLS[21..24],threshold);
+ for b in motion::CONTROLS{if matches!(b.cmd,40..=42|48..=51|20..=23|25..=27){continue;}let active=match b.cmd{44=>l.reverse,45=>!l.unlocked,11=>a.hover,15=>a.animations,12=>a.keep_history,13=>a.alerts,14=>a.reset_alerts,24=>a.adaptive_refresh,quotahub::startup::COMMAND=>d.startup.registered==Some(true),_=>false};if b.cmd==quotahub::monitor::COMMAND{let label=if a.dashboard_display==0{tr("Follow cursor").to_string()}else{format!("DISPLAY{}",a.dashboard_display)};c.button(&label,b.x,b.y,b.w,34.,a.dashboard_display!=0,true);}else if matches!(b.cmd,44|45|11|15|12|13|14|24|quotahub::startup::COMMAND){c.toggle(b.label,b.x,b.y,b.w,34.,active,control_enabled(motion::DashHit::Preference(b.cmd),d));}else{c.button(b.label,b.x,b.y,b.w,34.,active,control_enabled(motion::DashHit::Preference(b.cmd),d));}}
  c.button("Reset Alerts",444.,510.,350.,34.,false,true);
  c.tx(d.startup.message(),44.,557.,350.,22.,12.,400,if d.startup.error{t.red}else{t.dim});
  c.tx("Windows can disable startup apps.",44.,578.,350.,18.,12.,400,t.dim);
@@ -311,7 +338,8 @@ fn counter_settings_page(c:&mut Draw,d:&Data,i:usize){
  let t=c.t;let a=d.settings;let inherited=a.counters[i]==Default::default();
  c.card(28.,68.,393.,532.);c.card(428.,68.,384.,532.);
  for (x,y,label) in [(44.,82.,"Counter style"),(44.,160.,"Percentage"),(44.,238.,"Hover"),(44.,394.,"Restore preferences"),(444.,82.,"Low quota warning"),(444.,160.,"Quota renewal"),(444.,238.,"Warning threshold")]{c.tx(label,x,y,350.,24.,14.,600,t.text);}
- for b in motion::COUNTER_CONTROLS{let active=match b.cmd{0=>a.icons_for(i),1=>!a.icons_for(i),2=>!a.used_for(i),3=>a.used_for(i),4=>a.hover_for(i),5=>a.alerts_for(i),9=>a.renewal_for(i),6..=8=>a.threshold_for(i)==[5,10,25][(b.cmd-6)as usize],_=>false};c.button(b.label,b.x,b.y,b.w,34.,active,control_enabled(motion::DashHit::Preference(100+i as u32*16+b.cmd),d));}
+ c.segmented(&motion::COUNTER_CONTROLS[0..2],if a.icons_for(i){0}else{1});c.segmented(&motion::COUNTER_CONTROLS[2..4],if a.used_for(i){3}else{2});c.segmented(&motion::COUNTER_CONTROLS[7..10],6+[5,10,25].iter().position(|v|*v==a.threshold_for(i)).unwrap_or(1)as u32);
+ for b in motion::COUNTER_CONTROLS{if matches!(b.cmd,0..=3|6..=8){continue;}let active=match b.cmd{4=>a.hover_for(i),5=>a.alerts_for(i),9=>a.renewal_for(i),10=>inherited,_=>false};c.toggle(b.label,b.x,b.y,b.w,34.,active,control_enabled(motion::DashHit::Preference(100+i as u32*16+b.cmd),d));}
  c.tx(if inherited{"Using shared defaults"}else{"Custom preferences · saved locally"},44.,342.,350.,28.,13.,400,t.dim);
  c.tx("Applies only to this counter.",44.,469.,350.,30.,13.,400,t.dim);
  c.tx("Quota alerts use the remaining percentage.",444.,336.,350.,25.,12.,400,t.dim);

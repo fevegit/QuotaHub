@@ -244,13 +244,13 @@ pub fn chart_pointer_changed(area:Option<ChartArea>,old:Option<(f32,f32)>,new:Op
 pub const RESET_CONTROLS:&[SettingControl]=&[
  SettingControl{cmd:200,label:"Enable alerts",x:44.,y:112.,w:170.},
  SettingControl{cmd:201,label:"Reminders",x:226.,y:112.,w:170.},
- SettingControl{cmd:202,label:"OpenAI sound",x:44.,y:220.,w:170.},
+ SettingControl{cmd:202,label:"Codex sound",x:44.,y:220.,w:170.},
  SettingControl{cmd:203,label:"Claude sound",x:226.,y:220.,w:170.},
- SettingControl{cmd:204,label:"Test OpenAI",x:44.,y:264.,w:170.},
+ SettingControl{cmd:204,label:"Test Codex",x:44.,y:264.,w:170.},
  SettingControl{cmd:205,label:"Test Claude",x:226.,y:264.,w:170.},
  SettingControl{cmd:207,label:"Public status feeds",x:444.,y:220.,w:250.},
  SettingControl{cmd:206,label:"Import relay config",x:444.,y:112.,w:250.},
- SettingControl{cmd:208,label:"OpenAI alerts",x:44.,y:310.,w:170.},
+ SettingControl{cmd:208,label:"Codex alerts",x:44.,y:310.,w:170.},
  SettingControl{cmd:209,label:"Claude alerts",x:226.,y:310.,w:170.},
 
 
