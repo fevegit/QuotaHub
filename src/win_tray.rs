@@ -106,11 +106,13 @@ impl App {
         let now=chrono::Utc::now().timestamp();
         let sample=|provider:Provider,five:i32,weekly:i32,credits:Option<u64>| Snapshot{scope:Some(format!("preview-{}",provider.name().to_lowercase())),fetched_at_unix:now,plan:Some(if provider==Provider::Codex{"ChatGPT Plus"}else{"Claude Pro"}.into()),five_hour:Some(Window{used_percent:100-five,remaining_percent:five,duration_minutes:300,reset_at_unix:Some(now+4*3600)}),weekly:Some(Window{used_percent:100-weekly,remaining_percent:weekly,duration_minutes:10080,reset_at_unix:Some(now+5*86400)}),available_reset_credits:credits};
         let variant=std::env::var("QUOTAHUB_PREVIEW_VARIANT").unwrap_or_default();
-        let mut settings=Settings{provider_widget:true,unified_hover:true,hover:true,hover_graphs:true,hover_resets:true,widget_visible:[true;2],widget_modes:if variant=="complete"||variant=="vertical"{[3;2]}else{[0;2]},..Settings::default()};
+        let language=if std::env::var("QUOTAHUB_PREVIEW_LANGUAGE").is_ok_and(|value|value=="es"){i18n::Language::Spanish}else{i18n::Language::English};
+        let mut settings=Settings{language,provider_widget:true,unified_hover:true,hover:true,hover_graphs:true,hover_resets:true,widget_visible:[true;2],green_indicator:false,red_indicator:true,widget_modes:if variant=="complete"||variant=="vertical"{[3;2]}else{[0;2]},..Settings::default()};
+        i18n::set(settings.language);
         if std::env::args().any(|arg|arg=="--preview-graphs=off"){settings.hover_graphs=false;}
         if variant=="vertical"{settings.layout.set_grouped(true);}
         self.settings=settings;
-        let codex=sample(Provider::Codex,75,52,Some(2));self.snapshot=Some(codex.clone());self.scope=codex.scope.clone();self.status="Connected".into();self.last_success=Some(Instant::now());
+        let codex=sample(Provider::Codex,8,52,Some(2));self.snapshot=Some(codex.clone());self.scope=codex.scope.clone();self.status="Connected".into();self.last_success=Some(Instant::now());
         // A full week of five-minute synthetic readings gives previews realistic
         // connected charts without touching the user's history or providers.
         for step in (0i64..=7*24*12).rev(){let age=step*300;let remaining=(52.0+age as f32/(7.*86400.)*48.).round().clamp(0.,100.)as i32;let snap=Snapshot{fetched_at_unix:now-age,weekly:Some(Window{used_percent:100-remaining,remaining_percent:remaining,duration_minutes:10080,reset_at_unix:Some(now+5*86400)}),..codex.clone()};self.history.record_with_cadence(&snap,300);}
@@ -345,10 +347,7 @@ impl App {
                 let value=match self.settings.widget_modes[i] {0=>fmt(v[i][0]),1=>fmt(v[i][1]),2=>fmt(level),_=>format!("{}/{}",fmt(v[i][0]),fmt(v[i][1]))};
                 format!("{label} {value}")
             } else if level < 0 { "-".into() } else if self.settings.used_for(i) {(100-level).to_string()} else { level.to_string() };
-            let color = match (level, self.light) {
-                (v, true) if v>=0&&v<=self.settings.threshold_for(i) => icons::rgb(175, 25, 35), (v, false) if v>=0&&v<=self.settings.threshold_for(i) => icons::rgb(255, 100, 100),
-                (_, true) => icons::rgb(20, 20, 20), (_, false) => icons::rgb(245, 245, 245),
-            };
+            let color=crate::win_card::taskbar_value_color(level,self.light,self.settings.threshold_for(i),self.settings.green_indicator,self.settings.red_indicator);
             let Some(icon) = icons::number_icon(&text, color, if level>=0&&self.settings.used_for(i){100-level}else{level}, size, self.light) else { continue; };
             let mut d = data(hwnd, uid);
             d.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_SHOWTIP;
@@ -537,7 +536,7 @@ impl App {
         }
         if cfg.save().is_err(){unsafe{let _=MessageBoxW(Some(hwnd),w!("Could not save reset settings"),w!("QuotaHub"),MB_OK|MB_ICONERROR);}}
         self.reset_config=cfg;self.reset_next=Instant::now();self.update_panel();return;
-    }if (540..=557).contains(&cmd) {
+    }if (540..=559).contains(&cmd) {
         match cmd {
             540=>self.settings.provider_widget=!self.settings.provider_widget,
             541=>self.settings.unified_hover=!self.settings.unified_hover,
@@ -547,6 +546,8 @@ impl App {
             545..=546=>{let i=(cmd-545)as usize;self.settings.widget_visible[i]=!self.settings.widget_visible[i];},
             547..=548=>{let i=(cmd-547)as usize;self.settings.hover_providers[i]=!self.settings.hover_providers[i];},
             550..=557=>{let i=((cmd-550)/4)as usize;self.settings.widget_modes[i]=((cmd-550)%4)as u8;},
+            558=>self.settings.green_indicator=!self.settings.green_indicator,
+            559=>self.settings.red_indicator=!self.settings.red_indicator,
             _=>return
         }
         crate::win_panel::hide_hover(hwnd);

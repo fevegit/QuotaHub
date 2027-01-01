@@ -32,6 +32,14 @@
         if let Some(variant)=args.iter().filter_map(|a|a.to_str()).find_map(|a|a.strip_prefix("--preview-variant=")) {
             unsafe { std::env::set_var("QUOTAHUB_PREVIEW_VARIANT", variant); }
         }
+        if let Some(language)=args.iter().filter_map(|a|a.to_str()).find_map(|a|a.strip_prefix("--preview-language=")) {
+            unsafe { std::env::set_var("QUOTAHUB_PREVIEW_LANGUAGE", language); }
+        }
+        if let Some(dpi)=args.iter().filter_map(|a|a.to_str()).find_map(|a|a.strip_prefix("--preview-dpi=")) {
+            if dpi.parse::<u32>().is_ok_and(|value|(96..=480).contains(&value)) {
+                unsafe { std::env::set_var("QUOTAHUB_PREVIEW_DPI", dpi); }
+            }
+        }
     }
     let health_mode = args.iter().any(|a| a == "--update-health-check");
     if !health_mode && !design_preview && !args.iter().any(|a| a == "--stop") {

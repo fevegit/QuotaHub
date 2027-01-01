@@ -413,17 +413,17 @@ pub fn colors(light:bool)->(COLORREF,COLORREF){let t=theme(light);(t.hover_card,
 fn local(t:i64,fmt:&str)->String{use chrono::{Local,TimeZone};Local.timestamp_opt(t,0).single().map(|v|v.format(fmt).to_string()).unwrap_or_else(||"Unavailable".into())}
 fn low(light:bool)->COLORREF{theme(light).red}
 pub(crate) fn level_color(v:i32,light:bool,threshold:i32)->COLORREF{let t=theme(light);if v<=threshold{t.red}else{t.green}}
-pub(crate) fn taskbar_value_color(v:i32,light:bool,threshold:i32)->COLORREF{let t=theme(light);if v>=0&&v<=threshold{t.red}else{t.hover_text}}
+pub(crate) fn taskbar_value_color(v:i32,light:bool,threshold:i32,green_enabled:bool,red_enabled:bool)->COLORREF{let t=theme(light);if v>=0&&v<=threshold{if red_enabled{t.red}else{t.hover_text}}else if v>=0&&green_enabled{t.green}else{t.hover_text}}
 // Same padding, row offsets, chart lane height, label margins, fonts and color values as render_card.
 // A quota has a known reset timestamp; chart guides never create measured history.
-pub fn content(f:&mut CardFonts,s:f32,light:bool,i:usize,wnd:Option<&Window>,countdown:&str,points:&[Point],scrub:Option<i32>,threshold:i32,forecast_allowed:bool,graphs:bool)->Rc<CardContent>{
+pub fn content(f:&mut CardFonts,s:f32,light:bool,i:usize,wnd:Option<&Window>,countdown:&str,points:&[Point],scrub:Option<i32>,threshold:i32,green_indicator:bool,red_indicator:bool,forecast_allowed:bool,graphs:bool)->Rc<CardContent>{
  f.ensure(s);let px=|v:f32|(v*s).round()as i32;let w=px(WIDTH);let h=px(if graphs{HEIGHT}else{176.});let pad=px(16.);let x1=w-pad;let t=theme(light);
  let fg=t.hover_text;let dim=t.hover_dim;let track=t.hover_track;let grid=t.hover_grid;
  let mut cv=Canvas{w,h,px:vec![0;(w*h)as usize]};let mut y=pad;
  let label=if i==0{"5-hour limit"}else{"Weekly limit"};let glyph=quotahub::motion::QUOTA_ICONS[i];
  cv.draw(&mask(glyph,f.icon,light),pad,y+px(2.),fg,255);cv.draw(&mask(tr(label),f.name,light),pad+px(26.),y,fg,255);y+=px(34.);
- let text=wnd.map(|v|format!("{}%",v.remaining_percent)).unwrap_or_else(||"—".into());let color=wnd.map(|v|level_color(v.remaining_percent,light,threshold)).unwrap_or(dim);
- cv.draw(&mask(&text,f.big,light),pad,y,if wnd.is_some_and(|v|v.remaining_percent<=threshold){color}else{fg},255);y+=px(40.);
+ let text=wnd.map(|v|format!("{}%",v.remaining_percent)).unwrap_or_else(||"—".into());let color=wnd.map(|v|taskbar_value_color(v.remaining_percent,light,threshold,green_indicator,red_indicator)).unwrap_or(dim);
+ cv.draw(&mask(&text,f.big,light),pad,y, color,255);y+=px(40.);
  cv.draw(&mask(tr(countdown),f.small,light),pad,y,if wnd.is_some(){fg}else{dim},255);y+=px(22.);
  cv.fill_rrect(pad,y,x1,y+px(6.),px(3.),track,255);
  if let Some(v)=wnd.filter(|v|v.remaining_percent>0){let fill=(x1-pad)*v.remaining_percent/100;cv.fill_rrect(pad,y,pad+fill.max(px(6.)).min(x1-pad),y+px(6.),px(3.),color,255);}
@@ -481,7 +481,7 @@ pub fn unified_height(providers:&[Option<quotahub::model::Snapshot>;2],points:&[
   if !(snap.is_some()||reset){continue;}
   if sections>0{height+=13.;}sections+=1;
   height+=23.;
-  if windows { for w in [snap.and_then(|p|p.five_hour.as_ref()),snap.and_then(|p|p.weekly.as_ref())].into_iter().flatten(){height+=if w.reset_at_unix.is_some(){43.}else{29.};} }
+  if windows { for w in [snap.and_then(|p|p.five_hour.as_ref()),snap.and_then(|p|p.weekly.as_ref())].into_iter().flatten(){height+=if w.reset_at_unix.is_some(){49.}else{33.};} }
   if credits{height+=18.;}
   if reset{height+=18.;if view.as_ref().and_then(|v|hover_reset(&v.entries,i,now)).and_then(|e|if e.is_account_confirmation()||e.is_public_application(){Some(e.observed)}else{e.announced_at()}).is_some(){height+=13.;}}
   if history{height+=44.;}
@@ -506,12 +506,12 @@ pub fn unified(f:&mut CardFonts,s:f32,light:bool,providers:&[Option<quotahub::mo
   cv.draw(&mask(name,f.name,light),pad+px(26.),y,fg,255);y+=px(23.);
   if let Some(p)=snap {for (label,window) in [("5-hour",p.five_hour.as_ref()),("Weekly",p.weekly.as_ref())]{let Some(window)=window else{continue;};
     cv.draw(&mask(tr(label),f.small,light),pad,y+px(2.),dim,255);
-    let percent=tabular_mask(&format!("{}%",window.remaining_percent),f.value,light);let value_color=taskbar_value_color(window.remaining_percent,light,settings.threshold_for(i));cv.draw(&percent,w-pad-percent.w,y-px(3.),value_color,255);
-    let bar_y=y+px(20.);cv.fill_rrect(pad,bar_y,w-pad,bar_y+px(6.),px(3.),t.hover_track,255);
+    let percent=tabular_mask(&format!("{}%",window.remaining_percent),f.value,light);let value_color=taskbar_value_color(window.remaining_percent,light,settings.threshold_for(i),settings.green_indicator,settings.red_indicator);cv.draw(&percent,w-pad-percent.w,y-px(3.),value_color,255);
+    let bar_y=y+px(23.);cv.fill_rrect(pad,bar_y,w-pad,bar_y+px(6.),px(3.),t.hover_track,255);
     if window.remaining_percent>0{cv.fill_rrect(pad,bar_y,pad+((w-2*pad)*window.remaining_percent/100).max(px(6.)),bar_y+px(6.),px(3.),level_color(window.remaining_percent,light,settings.threshold_for(i)),255);}
     if let Some(t)=window.reset_at_unix{let mins=(t-now).max(0).saturating_add(59)/60;let text=if t<=now{"Reset due".to_owned()}else if mins>=1440{format!("{} {}d {}h",tr("Resets in"),mins/1440,mins%1440/60)}else{format!("{} {}h {}m",tr("Resets in"),mins/60,mins%60)};
-      cv.draw(&mask(&text,f.small,light),pad,bar_y+px(6.),dim,255);y+=px(43.);
-    }else{y+=px(29.);}
+      cv.draw(&mask(&text,f.small,light),pad,bar_y+px(8.),dim,255);y+=px(49.);
+    }else{y+=px(33.);}
   }}
   if let Some(credits)=snap.and_then(|p|p.available_reset_credits){let label=mask(tr("Banked resets"),f.small,light);cv.draw(&label,pad,y,dim,255);let value=mask(&credits.to_string(),f.name,light);cv.draw(&value,w-pad-value.w,y,fg,255);y+=px(18.);}
   if let Some(e)=reset{let status=tr(reset_context(e));cv.draw(&mask(status,f.small,light),pad,y,fg,255);y+=px(14.);
@@ -558,6 +558,16 @@ impl Compositor {
 }
 #[cfg(test)] mod logo_mask_tests {
  use super::*;
+ #[test] fn quota_indicator_colors_are_independent_with_red_priority(){
+  let t=Theme::dark();let native=t.hover_text;
+  assert_eq!(taskbar_value_color(80,false,10,true,true),t.green);
+  assert_eq!(taskbar_value_color(5,false,10,true,true),t.red);
+  assert_eq!(taskbar_value_color(5,false,10,false,true),t.red);
+  assert_eq!(taskbar_value_color(5,false,10,true,false),native);
+  assert_eq!(taskbar_value_color(80,false,10,false,true),native);
+  assert_eq!(taskbar_value_color(5,false,10,false,false),native);
+  assert_eq!(taskbar_value_color(-1,false,10,true,true),native);
+ }
  #[test] fn hover_and_xaml_share_windows_theme_colors(){
   for (light,expected) in [(false,Theme::dark()),(true,Theme::light())]{
    assert_eq!(colors(light),(expected.hover_card,expected.hover_stroke));
@@ -582,8 +592,8 @@ impl Compositor {
  #[test] fn hidden_history_graph_has_no_chart_height_or_pixels(){
   let now=chrono::Utc::now().timestamp();let window=Window{used_percent:25,remaining_percent:75,duration_minutes:300,reset_at_unix:Some(now+3600)};
   let points=vec![Point{cadence:60,at:now-600,remaining:[Some(70),None],resets:[None;2]},Point{cadence:60,at:now,remaining:[Some(75),None],resets:[None;2]}];
-  let mut fonts=CardFonts::default();let hidden=content(&mut fonts,1.,false,0,Some(&window),"Resets in 1h",&points,None,10,false,false);
-  let shown=content(&mut fonts,1.,false,0,Some(&window),"Resets in 1h",&points,None,10,false,true);
+  let mut fonts=CardFonts::default();let hidden=content(&mut fonts,1.,false,0,Some(&window),"Resets in 1h",&points,None,10,false,true,false,false);
+  let shown=content(&mut fonts,1.,false,0,Some(&window),"Resets in 1h",&points,None,10,false,true,false,true);
   assert_eq!(hidden.h,176);assert_eq!(shown.h,HEIGHT as i32);assert_eq!(hidden.px.len(),hidden.w as usize*hidden.h as usize);assert!(hidden.h<shown.h);
  }
 }

@@ -46,6 +46,7 @@ fn forecast_label(d:&Data,i:usize,end:i64)->(String,String){
 }
 fn level(w:Option<&Window>)->String{w.map(|v|format!("{}%",v.remaining_percent)).unwrap_or_else(||"—".into())}
 fn severity(t:Theme,w:Option<&Window>,threshold:i32)->COLORREF{match w.map(|v|v.remaining_percent){Some(v) if v<=threshold=>t.red,Some(_)=>t.green,None=>t.faint}}
+fn indicator_color(t:Theme,w:Option<&Window>,settings:Settings,index:usize)->COLORREF{w.map(|v|win_card::taskbar_value_color(v.remaining_percent,!t.dark,settings.threshold_for(index),settings.green_indicator,settings.red_indicator)).unwrap_or(t.faint)}
 fn label(i:usize)->&'static str{if i==0{"5-hour limit"}else{"Weekly limit"}}
 fn glyph(i:usize)->&'static str{motion::QUOTA_ICONS[i]}
 fn settings_icon(page:usize)->&'static str{match page{3=>"\u{e713}",4=>"\u{e753}",7=>"\u{e7f4}",8=>"\u{e962}",9=>"\u{e7ed}",6=>"\u{e81c}",10=>"\u{e790}",11=>"\u{e713}",_=>"\u{e946}"}}
@@ -170,7 +171,7 @@ fn dashboard_multi(c:&mut Draw,d:&Data,end:i64,l:motion::DashboardLayout,provide
   for index in 0..2 {
    let y=176.+index as f32*60.;let w=snap.and_then(|s|if index==0{s.five_hour.as_ref()}else{s.weekly.as_ref()});
    c.tx(if index==0{"5-hour"}else{"Weekly"},x+18.,y,92.,24.,13.,500,t.dim);
-   c.right(&w.map(|v|format!("{}%",v.remaining_percent)).unwrap_or_else(||"—".into()),x+cardw-102.,y-4.,84.,32.,24.,600,severity(t,w,d.settings.threshold));
+   c.right(&w.map(|v|format!("{}%",v.remaining_percent)).unwrap_or_else(||"—".into()),x+cardw-102.,y-4.,84.,32.,24.,600,indicator_color(t,w,d.settings,provider));
    c.bar(x+18.,y+29.,cardw-36.,6.,w,d.settings.threshold);
    c.tx(&w.and_then(|v|v.reset_at_unix).map(|r|format!("Resets {}",clock(r,"%d %b, %H:%M"))).unwrap_or_else(||"Reset time unavailable".into()),x+18.,y+37.,cardw-36.,20.,12.,400,t.dim);
   }
@@ -185,7 +186,7 @@ fn dashboard_multi(c:&mut Draw,d:&Data,end:i64,l:motion::DashboardLayout,provide
  if alerts.is_empty(){c.tx("No recent reset alerts",192.,620.,500.,24.,13.,400,t.dim);}else{for (row,e) in alerts[start..].iter().enumerate(){let provider=if e.provider==0{"Codex"}else{"Claude"};c.tx(&format!("{provider} · {}",tr(win_card::reset_context(e))),192.+row as f32*286.,620.,278.,24.,13.,500,t.text);}}
 }
 fn dashboard(c:&mut Draw,d:&Data,i:usize,tab:usize,range:usize,underline:f32,end:i64,l:motion::DashboardLayout,providers:&[Option<Snapshot>;2],provider_points:&[std::sync::Arc<Vec<Point>>;2],preview_fonts:&mut win_card::CardFonts){if tab>=3{settings_page(c,d,i,tab,preview_fonts);return;}if tab==0{dashboard_multi(c,d,end,l,providers,provider_points);return;}let t=c.t;let v=d.window(i);let threshold=d.settings.threshold_for(i);let color=severity(t,v,threshold);for n in 0..2{let x=28.+n as f32*152.;let active=i==n;let hot=c.over(x,18.,140.,34.);let fill=if active{gui::mix(t.card,t.accent,0.20)}else if hot{t.button_hover}else{t.card};c.round(x,18.,140.,34.,17.,fill);c.text(motion::QUOTA_ICONS[n],x+7.,18.,20.,34.,13.,400,Face::Icons,if active{t.text}else{t.dim},DT_CENTER|DT_VCENTER|DT_SINGLELINE);c.tx(label(n),x+31.,18.,102.,34.,12.,if active{600}else{500},if active{t.text}else{t.dim});}c.button("Settings",600.+l.delta(),18.,102.,34.,false,true);c.button(if d.busy{"Refreshing…"}else{"Refresh"},710.+l.delta(),18.,102.,34.,false,!d.busy);
- let s=c.s;c.b.circle(58.*s,104.*s,25.*s,gui::mix(t.card,t.accent,0.10),1.);c.b.arc(58.*s,104.*s,28.*s,4.*s,1.,t.track,1.);if let Some(v)=v{c.b.arc(58.*s,104.*s,28.*s,4.*s,v.remaining_percent as f32/100.,color,1.);}c.logo(usize::from(d.settings.provider==quotahub::provider::Provider::Claude),42.,88.,32.,t.text);c.text(label(i),106.,70.,l.width-340.,40.,28.,600,Face::Display,t.text,DT_LEFT|DT_SINGLELINE|DT_VCENTER);c.tx(&format!("{} · {}",d.plan(),d.settings.provider.name()),107.,110.,l.width-341.,24.,14.,400,t.dim);c.tx(d.state(),107.,136.,l.width-341.,21.,12.,400,if d.state()=="Connected"{t.green}else{t.faint});c.right(&level(v),620.+l.delta(),70.,192.,48.,36.,600,if v.is_some_and(|v|v.remaining_percent<=threshold){t.red}else{t.text});c.right("Remaining",620.+l.delta(),115.,192.,24.,13.,400,t.dim);c.bar(662.+l.delta(),145.,150.,6.,v,threshold);
+ let s=c.s;c.b.circle(58.*s,104.*s,25.*s,gui::mix(t.card,t.accent,0.10),1.);c.b.arc(58.*s,104.*s,28.*s,4.*s,1.,t.track,1.);if let Some(v)=v{c.b.arc(58.*s,104.*s,28.*s,4.*s,v.remaining_percent as f32/100.,color,1.);}c.logo(usize::from(d.settings.provider==quotahub::provider::Provider::Claude),42.,88.,32.,t.text);c.text(label(i),106.,70.,l.width-340.,40.,28.,600,Face::Display,t.text,DT_LEFT|DT_SINGLELINE|DT_VCENTER);c.tx(&format!("{} · {}",d.plan(),d.settings.provider.name()),107.,110.,l.width-341.,24.,14.,400,t.dim);c.tx(d.state(),107.,136.,l.width-341.,21.,12.,400,if d.state()=="Connected"{t.green}else{t.faint});c.right(&level(v),620.+l.delta(),70.,192.,48.,36.,600,indicator_color(t,v,d.settings,i));c.right("Remaining",620.+l.delta(),115.,192.,24.,13.,400,t.dim);c.bar(662.+l.delta(),145.,150.,6.,v,threshold);
  c.round(28.,174.,306.,36.,8.,t.button);for (n,txt) in ["Overview","History","Statistics"].iter().enumerate(){let x=28.+n as f32*102.;let active=tab==n;let hover=c.over(x,174.,102.,36.);if active||hover{c.round(x+2.,176.,98.,32.,6.,if active{t.button_hover}else{t.card_hover});}c.tx(txt,x+6.,174.,90.,36.,13.,if active{600}else{400},if active{t.text}else{t.dim});}c.line(28.,211.,l.right(),211.,t.stroke);c.round(underline,207.,76.,3.,1.5,t.accent);if matches!(tab,1|2){let(x,y,w,h)=l.export_button();c.button("Export CSV",x,y,w,h,false,export::available(&d.points,end));}
  let reset=v.and_then(|v|v.reset_at_unix);let rs=reset.map(|r|clock(r,"%d %b, %H:%M:%S")).unwrap_or_else(||"Unavailable".into());let used=v.map(|v|format!("{}%",v.used_percent)).unwrap_or_else(||"—".into());let count=d.points.iter().filter(|p|p.remaining[i].is_some()).count();
  if tab==0{let (eta,eta_note)=forecast_label(d,i,end);let values=[("Until reset",remain(reset),rs.clone(),"\u{e916}"),("Quota used",used,(if d.settings.provider==quotahub::provider::Provider::Claude{"Reported by Claude"}else{"Reported by Codex"}).into(),"\u{e9d2}"),("Est. time left",eta,eta_note,"\u{e787}"),("Readings",count.to_string(),d.history_label().into(),"\u{e9f9}")];for (n,(title,val,note,ico))in values.iter().enumerate(){let (x,y,w)=l.stat(n);c.stat(x,y,w,title,val,note,ico);}}
@@ -202,8 +203,10 @@ fn settings_widget_preview(c:&mut Draw,d:&Data,a:Settings){
  let levels=values.map(|v|v.into_iter().filter(|n|*n>=0).min().unwrap_or(-1));
  let now=chrono::Utc::now().timestamp();let entries=quotahub::reset_alerts::view().entries;
  let indicator=std::array::from_fn(|i|a.widget_reset_indicator&&entries.iter().any(|e|e.provider==i&&win_card::upcoming(e,now)));
- let (pixels,width,height)=crate::win_xaml::preview_frame(a,values,levels,indicator,crate::win_icons::taskbar_is_light(),(96.*c.s).round()as u32);
+ let dpi=std::env::var("QUOTAHUB_PREVIEW_DPI").ok().and_then(|v|v.parse::<u32>().ok()).filter(|v|(96..=480).contains(v)).unwrap_or_else(||(96.*c.s).round()as u32);
+ let (pixels,width,height)=crate::win_xaml::preview_frame(a,values,levels,indicator,crate::win_icons::taskbar_is_light(),dpi);
  let y=116.+(204.-height as f32/c.s)/2.;c.pixels(454.,y,width,height,&pixels);
+ c.tx("Warning threshold",444.,342.,150.,24.,12.,400,c.t.dim);c.right(&format!("Codex {}% · Claude {}%",a.threshold_for(0),a.threshold_for(1)),594.,342.,200.,24.,12.,500,c.t.text);
 }
 #[cfg(not(feature="experimental-xaml"))]
 fn settings_widget_preview(c:&mut Draw,_d:&Data,a:Settings){let t=c.t;c.tx("Live preview",444.,82.,350.,28.,18.,600,t.text);c.round(444.,116.,350.,204.,10.,t.bg);if !a.provider_widget{c.tx("Provider widget off",464.,188.,310.,32.,13.,400,t.dim);}}
@@ -214,7 +217,7 @@ fn settings_hover_preview(c:&mut Draw,d:&Data,selected:usize,a:Settings,preview_
   let window=d.providers[index].as_ref().and_then(|p|p.five_hour.as_ref());
   let points=d.provider_points[index].as_ref();
   let countdown=window.and_then(|w|w.reset_at_unix).map(|at|remain(Some(at))).unwrap_or_default();
-  win_card::content(preview_fonts,c.s,light,index,window,&countdown,points,None,a.threshold_for(index),false,a.hover_graphs)
+  win_card::content(preview_fonts,c.s,light,index,window,&countdown,points,None,a.threshold_for(index),a.green_indicator,a.red_indicator,false,a.hover_graphs)
  };
  let (fill,stroke)=win_card::colors(light);let x=c.px_x(444.).round();let y=c.px(116.).round();
  c.b.card(x,y,content.w as f32,content.h as f32,8.*c.s,fill,stroke);c.pixels(444.,116.,content.w,content.h,&content.px);
@@ -232,7 +235,7 @@ fn settings_page(c:&mut Draw,d:&Data,selected:usize,tab:usize,preview_fonts:&mut
   c.tx("Private relay",444.,78.,350.,28.,18.,600,t.text);
   for b in motion::RESET_CONTROLS {let active=match b.cmd{200=>cfg.enabled,201=>cfg.reminders,207=>cfg.public_feed,208=>!cfg.disabled[0],209=>!cfg.disabled[1],_=>false};if matches!(b.cmd,200|201|207|208|209){c.toggle(tr(b.label),b.x,b.y,b.w,34.,active,true);}else{c.button(tr(b.label),b.x,b.y,b.w,34.,false,true);}}
   for (i,sound) in cfg.sounds.iter().enumerate() {
-   let name=sound.as_deref().and_then(|p|std::path::Path::new(p).file_name()).map(|n|n.to_string_lossy().chars().take(24).collect::<String>()).unwrap_or_else(||"System sound".into());
+  let name=sound.as_deref().and_then(|p|std::path::Path::new(p).file_name()).map(|n|n.to_string_lossy().chars().take(24).collect::<String>()).unwrap_or_else(||tr("System sound").to_owned());
    c.tx(&name,44.+i as f32*182.,188.,170.,24.,12.,400,t.dim);
   }
   let v=quotahub::reset_alerts::view();
@@ -240,14 +243,14 @@ fn settings_page(c:&mut Draw,d:&Data,selected:usize,tab:usize,preview_fonts:&mut
   let heartbeat=v.heartbeat.map(|t|chrono::Utc::now().timestamp().saturating_sub(t)<=900).unwrap_or(false);
   for (i,y) in [365.,435.].into_iter().enumerate() {
    let volume=cfg.volume(i);
-   c.tx(&format!("{} volume: {volume}%",if i==0{"Codex"}else{"Claude"}),44.,y,350.,22.,13.,600,t.text);
+   c.tx(&format!("{}: {volume}%",tr(if i==0{"Codex volume"}else{"Claude volume"})),44.,y,350.,22.,13.,600,t.text);
    c.round(44.,y+26.,352.,8.,4.,t.bg);
    if volume>0 {c.round(44.,y+26.,352.*volume as f32/100.,8.,4.,t.accent);}
    c.round(40.+344.*volume as f32/100.,y+21.,16.,18.,8.,t.accent);
   }
   c.tx(if v.connected{"Relay connected"}else{"Relay not checked / offline"},44.,510.,360.,24.,14.,600,t.text);
   c.tx(if heartbeat{"Service online"}else{"Service status unknown / stale"},44.,534.,360.,24.,13.,400,t.dim);
-  c.tx(&format!("Checked: {}",v.checked.map(local).unwrap_or_else(||"Never".into())),44.,558.,360.,24.,13.,400,t.dim);
+  c.tx(&format!("{}: {}",tr("Checked"),v.checked.map(local).unwrap_or_else(||tr("Never").into())),44.,558.,360.,24.,13.,400,t.dim);
   c.tx("Announcements",444.,300.,350.,24.,16.,600,t.text);
   let now=chrono::Utc::now().timestamp();
   let next=v.entries.iter().filter_map(|e|e.announced_at()).filter(|t|*t>now).min();
@@ -270,12 +273,13 @@ fn settings_page(c:&mut Draw,d:&Data,selected:usize,tab:usize,preview_fonts:&mut
   c.card(28.,68.,393.,480.);c.card(428.,68.,384.,480.);
   let controls=if tab==7{motion::WIDGET_CONTROLS}else{motion::HOVER_CONTROLS};
   for b in controls {
-   let active=match b.cmd{540=>a.provider_widget,541=>a.unified_hover,542=>a.hover_graphs,543=>a.hover_resets,544=>a.widget_reset_indicator,545..=546=>a.widget_visible[(b.cmd-545)as usize],547..=548=>a.hover_providers[(b.cmd-547)as usize],550..=557=>a.widget_modes[((b.cmd-550)/4)as usize]==((b.cmd-550)%4)as u8,_=>false};
-   if b.cmd>=550&&b.cmd<=557{continue;}if b.cmd<=549{c.toggle(b.label,b.x,b.y,b.w,34.,active,true);}else{c.button(b.label,b.x,b.y,b.w,34.,active,true);}
+   let active=match b.cmd{540=>a.provider_widget,541=>a.unified_hover,542=>a.hover_graphs,543=>a.hover_resets,544=>a.widget_reset_indicator,545..=546=>a.widget_visible[(b.cmd-545)as usize],547..=548=>a.hover_providers[(b.cmd-547)as usize],550..=557=>a.widget_modes[((b.cmd-550)/4)as usize]==((b.cmd-550)%4)as u8,558=>a.green_indicator,559=>a.red_indicator,_=>false};
+   if b.cmd>=550&&b.cmd<=557{continue;}if b.cmd<=549||matches!(b.cmd,558|559){c.toggle(b.label,b.x,b.y,b.w,34.,active,true);}else{c.button(b.label,b.x,b.y,b.w,34.,active,true);}
   }
   if tab==7 {
    c.segmented(&motion::WIDGET_CONTROLS[3..7],550+a.widget_modes[0]as u32);c.segmented(&motion::WIDGET_CONTROLS[7..11],554+a.widget_modes[1]as u32);
-   for (y,label) in [(82.,"Provider widget"),(160.,"Providers"),(238.,"Codex"),(316.,"Claude")] {c.tx(label,44.,y,350.,24.,14.,600,t.text);}
+   for (y,label) in [(82.,"Provider widget"),(160.,"Providers"),(238.,"Codex"),(316.,"Claude"),(394.,"Quota indicators")] {c.tx(label,44.,y,350.,24.,14.,600,t.text);}
+   c.tx("Red applies at or below the low quota threshold.",44.,464.,370.,20.,11.,400,t.dim);
    settings_widget_preview(c,d,a);
   } else {
    for (y,label) in [(82.,"Unified hover"),(160.,"Providers"),(238.,"History graphs and resets")] {c.tx(label,44.,y,350.,24.,14.,600,t.text);}
@@ -294,14 +298,14 @@ fn settings_page(c:&mut Draw,d:&Data,selected:usize,tab:usize,preview_fonts:&mut
    c.toggle("Low quota alerts",48.,180.,180.,36.,a.alerts,true);c.toggle("Renewal alerts",244.,180.,180.,36.,a.reset_alerts,true);
    c.tx("Persistent Windows notifications",48.,236.,330.,22.,13.,500,t.text);
    c.tx("Provider sounds",48.,270.,150.,20.,12.,400,t.dim);
-   for(i,y) in [(0,298.),(1,326.)]{let sound=cfg.sounds[i].as_deref().and_then(|p|std::path::Path::new(p).file_name()).map(|n|n.to_string_lossy()).unwrap_or_else(||"System sound".into());c.tx(&format!("{} · {sound}",if i==0{"Codex"}else{"Claude"}),48.,y,360.,22.,12.,400,t.text);}
+   for(i,y) in [(0,298.),(1,326.)]{let sound=cfg.sounds[i].as_deref().and_then(|p|std::path::Path::new(p).file_name()).map(|n|n.to_string_lossy()).unwrap_or_else(||tr("System sound").into());c.tx(&format!("{} · {sound}",if i==0{"Codex"}else{"Claude"}),48.,y,360.,22.,12.,400,t.text);}
    c.tx("Phone / ntfy",468.,142.,300.,24.,15.,600,t.text);
    c.tx(if relay.connected{"Relay online"}else{"Relay status unavailable"},468.,180.,300.,22.,13.,600,if relay.connected{t.green}else{t.dim});
    c.tx("The relay keeps public alerts",468.,212.,312.,20.,12.,400,t.dim);c.tx("running while this PC is off.",468.,232.,312.,20.,12.,400,t.dim);
    c.tx("Sounds are configured independently under Reset Alerts.",468.,278.,312.,40.,12.,400,t.dim);
   } else if tab==10 {
    c.tx("Windows theme",48.,142.,330.,24.,15.,600,t.text);c.tx("System colors · per-monitor DPI · monitor-aware placement",48.,174.,650.,22.,13.,400,t.dim);
-   for (i,(label,color)) in [("Window",t.bg),("Surface",t.card),("Accent",t.accent),("Text",t.text)].into_iter().enumerate(){let x=48.+i as f32*104.;c.round(x,222.,82.,54.,8.,color);c.tx(label,x,282.,82.,20.,11.,400,t.dim);}
+   for (i,(label,color)) in [("System window",t.bg),("Surface",t.card),("Accent",t.accent),("Text",t.text)].into_iter().enumerate(){let x=48.+i as f32*104.;c.round(x,222.,82.,54.,8.,color);c.tx(label,x,282.,82.,20.,11.,400,t.dim);}
    c.toggle("Animations",48.,340.,180.,36.,a.animations,true);c.tx("Animation also respects the Windows accessibility setting.",48.,390.,560.,24.,12.,400,t.dim);
    c.tx("Live component preview",468.,142.,300.,24.,15.,600,t.text);c.round(468.,180.,296.,176.,8.,t.bg);
    c.logo(0,486.,196.,16.,t.text);c.tx("Codex",510.,196.,180.,20.,13.,600,t.text);c.bar(486.,226.,250.,8.,d.providers[0].as_ref().and_then(|s|s.weekly.as_ref()),a.threshold);
@@ -309,18 +313,18 @@ fn settings_page(c:&mut Draw,d:&Data,selected:usize,tab:usize,preview_fonts:&mut
    c.tx("Same palette as the dashboard.",486.,316.,250.,32.,11.,400,t.dim);
   } else if tab==11 {
    c.tx("Refresh and local storage",48.,142.,350.,24.,15.,600,t.text);
-   c.tx(&format!("Provider refresh · {} seconds",a.interval_secs),48.,178.,350.,22.,13.,400,t.text);
-   c.tx(&format!("History · {} readings",d.points.len()),48.,208.,350.,22.,13.,400,t.text);
+   c.tx(&format!("{} · {} {}",tr("Provider refresh"),a.interval_secs,tr("seconds")),48.,178.,350.,22.,13.,400,t.text);
+   c.tx(&format!("{} · {} {}",tr("History"),d.points.len(),tr("readings")),48.,208.,350.,22.,13.,400,t.text);
    c.tx(if a.keep_history{"Quota history retained locally for seven days."}else{"History persistence is disabled."},48.,238.,350.,40.,12.,400,t.dim);
    c.toggle("Adaptive refresh",48.,300.,180.,36.,a.adaptive_refresh,true);c.toggle("Save history",244.,300.,180.,36.,a.keep_history,true);
    c.tx("Quota checks run in the background.",468.,142.,300.,42.,14.,500,t.text);
    c.tx("No extra Windows service.",468.,202.,300.,18.,12.,400,t.dim);
    c.tx("The relay keeps public alerts running",468.,222.,300.,18.,12.,400,t.dim);
    c.tx("while this PC is off.",468.,240.,300.,18.,12.,400,t.dim);
-   c.tx(&format!("Current state · {}",d.state()),468.,300.,300.,24.,13.,400,t.text);
-   c.button("Install update…",48.,360.,180.,34.,false,true);
+   c.tx(&format!("{} · {}",tr("Current state"),tr(d.state())),468.,300.,300.,24.,13.,400,t.text);
+   c.button(tr("Install update…"),48.,360.,180.,34.,false,true);
   } else {
-   c.tx("QuotaHub",48.,142.,300.,32.,20.,600,t.text);c.tx(&format!("Version {}",env!("CARGO_PKG_VERSION")),48.,182.,300.,24.,14.,400,t.dim);
+   c.tx("QuotaHub",48.,142.,300.,32.,20.,600,t.text);c.tx(&format!("{} {}",tr("Version"),env!("CARGO_PKG_VERSION")),48.,182.,300.,24.,14.,400,t.dim);
    c.tx("Native Rust quota dashboard for Codex and Claude.",48.,224.,500.,24.,13.,400,t.text);
    c.tx("XAML taskbar integration with a native tray fallback.",48.,256.,500.,24.,13.,400,t.dim);
    c.tx("QuotaHub keeps account readings local and sends only reset alert events to the configured relay.",48.,304.,650.,42.,12.,400,t.dim);
@@ -347,7 +351,7 @@ fn settings_page(c:&mut Draw,d:&Data,selected:usize,tab:usize,preview_fonts:&mut
  for (n,i) in order.into_iter().enumerate(){let xx=if stacked{x}else{x+n as f32*52.};let yy=if stacked{y+n as f32*20.}else{y};let v=d.window(i);let value=v.map(|v|format!("{}%",if a.used_for(i){v.used_percent}else{v.remaining_percent})).unwrap_or_else(||"—".into());
  if l.individual{c.round(xx-1.,yy-2.,52.,29.,4.,t.button_hover);}
  c.text(if a.icons_for(i){glyph(i)}else{if i==0{"5h"}else{"7d"}},xx,yy,20.,24.,if a.icons_for(i){16.}else{12.},400,if a.icons_for(i){Face::Icons}else{Face::Text},t.dim,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
- c.tx(&value,xx+21.,yy,32.,24.,13.,400,if v.is_some_and(|v|v.remaining_percent<=a.threshold_for(i)){t.red}else{t.text});}
+ c.tx(&value,xx+21.,yy,32.,24.,13.,400,indicator_color(t,v,a,i));}
  c.tx(&format!("{}: {} {} · {} {}",tr("Individual preferences"),tr("5-hour"),tr(if a.counters[0]==Default::default(){"defaults"}else{"custom"}),tr("Weekly"),tr(if a.counters[1]==Default::default(){"defaults"}else{"custom"})),28.,624.,430.,30.,12.,400,t.dim);
  c.tx("Language",470.,624.,100.,30.,13.,600,t.text);c.button("English",574.,622.,112.,34.,a.language==Language::English,true);c.button("Español",694.,622.,112.,34.,a.language==Language::Spanish,true);
 }
@@ -365,7 +369,7 @@ fn counter_settings_page(c:&mut Draw,d:&Data,i:usize){
  let v=d.window(i);let value=v.map(|v|format!("{}%",if a.used_for(i){v.used_percent}else{v.remaining_percent})).unwrap_or_else(||"—".into());
  c.round(578.,479.,82.,32.,4.,t.button_hover);
  c.text(if a.icons_for(i){glyph(i)}else{if i==0{"5h"}else{"7d"}},585.,479.,22.,32.,if a.icons_for(i){16.}else{12.},400,if a.icons_for(i){Face::Icons}else{Face::Text},t.text,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
- c.tx(&value,611.,479.,45.,32.,13.,400,if v.is_some_and(|v|v.remaining_percent<=a.threshold_for(i)){t.red}else{t.text});
+ c.tx(&value,611.,479.,45.,32.,13.,400,indicator_color(t,v,a,i));
  c.tx("Shared defaults remain available in General.",28.,624.,784.,30.,13.,400,t.dim);
 }
 fn redraw(h:HWND){DASH_DIRTY.with(|d|d.set(true));repaint(h);}
@@ -475,7 +479,7 @@ fn present_hover(h:HWND,force:bool){if h.0.is_null(){return;}STATE.with(|s|{
    *content=Some(win_card::unified(hover_fonts,scale,light,providers,provider_points,settings));
   } else {
   let State{data,hover_fonts,scrub,content,..}=&mut *s;let v=data.window(target.index);let reset=v.and_then(|v|v.reset_at_unix);let countdown=if reset.is_some_and(|r|r<=now()){"Reset due · awaiting refresh".into()}else if reset.is_some(){format!("{} {}",tr("Resets in"),remain(reset))}else{"Reset time unavailable".into()};
-  *content=Some(win_card::content(hover_fonts,scale,light,target.index,v,&countdown,&data.points,*scrub,data.settings.threshold_for(target.index),!data.stale&&data.status=="Connected",data.settings.hover_graphs));
+  *content=Some(win_card::content(hover_fonts,scale,light,target.index,v,&countdown,&data.points,*scrub,data.settings.threshold_for(target.index),data.settings.green_indicator,data.settings.red_indicator,!data.stale&&data.status=="Connected",data.settings.hover_graphs));
   }
  }
  let Some(content)=s.content.clone()else{return;};let (mut t,mut showing,mut initial)=(1.,true,255u8);let mut old=None;let mut bounds=None;

@@ -6,7 +6,7 @@ use windows::{core::w, Win32::{Foundation::{HWND, RECT}, Graphics::Gdi::*, UI::{
 pub const INPUT: u32 = 0x8000 + 0x45A;
 pub const STRIP_TIMER: usize = 34;
 #[derive(Clone,Copy,PartialEq,Eq)]
-struct FrameKey { providers:Option<[[i32;2];2]>, modes:[u8;2], indicator:[bool;2], levels:[i32;2],light:bool,dpi:u32,height:i32,used:[bool;2],icons:[bool;2],thresholds:[i32;2],layout:Layout,hover:Option<usize> }
+struct FrameKey { providers:Option<[[i32;2];2]>, modes:[u8;2], indicator:[bool;2], levels:[i32;2],green_indicator:bool,red_indicator:bool,light:bool,dpi:u32,height:i32,used:[bool;2],icons:[bool;2],thresholds:[i32;2],layout:Layout,hover:Option<usize> }
 pub struct Bridge { publisher: Publisher, taskbar: HWND, pid:u32, last:Option<FrameKey>, rects:[Rect;2], width:i32, retry:Instant, enabled:bool, hover:Option<usize>, plan:Option<(FrameKey,Paint)>, shown:Option<SurfacePose>, flight:Option<(SurfacePose,Instant)> }
 #[derive(Clone,Copy,PartialEq,Eq)]
 enum SurfacePose { Grouped(StripPose), Individual(IndividualPose) }
@@ -43,7 +43,7 @@ impl Bridge {
         // Match BatteryHub: derive strip height from the actual taskbar client rect.
         let mut client=RECT::default();let measured=if unsafe{GetClientRect(taskbar,&mut client)}.is_ok(){client.bottom-client.top}else{0};
         let height=quotahub::layout::taskbar_surface_height(measured,dpi);
-        let key=FrameKey{providers,modes:prefs.widget_modes,indicator,levels,light,dpi,height,used:[prefs.used_for(0),prefs.used_for(1)],icons:[prefs.icons_for(0),prefs.icons_for(1)],thresholds:[prefs.threshold_for(0),prefs.threshold_for(1)],layout,hover:self.hover};
+        let key=FrameKey{providers,modes:prefs.widget_modes,indicator,levels,green_indicator:prefs.green_indicator,red_indicator:prefs.red_indicator,light,dpi,height,used:[prefs.used_for(0),prefs.used_for(1)],icons:[prefs.icons_for(0),prefs.icons_for(1)],thresholds:[prefs.threshold_for(0),prefs.threshold_for(1)],layout,hover:self.hover};
         let allowed=crate::win_panel::animate(prefs.animations);
         let changed=self.plan.as_ref().is_none_or(|(k,_)|*k!=key);
         if changed {
@@ -115,7 +115,7 @@ fn prepare(k:FrameKey)->Paint{
     });
     unsafe{let _=DeleteObject(HGDIOBJ(font.0));let _=DeleteObject(HGDIOBJ(symbol.0));}
     let gap=s(mark_gap(k));let ink=masks.each_ref().map(|(a,b)|a.w+gap+b.w);
-    let geo=quotahub::layout::strip_geometry(ink,s(8),s(14));
+    let geo=quotahub::layout::strip_geometry(ink,s(8),s(8));
     let (width,rects,origins)=if stacked{
        let w=ink[0].max(ink[1])+2*s(8);let split=height/2;
        (w,[Rect{left:0,top:0,right:w,bottom:split},Rect{left:0,top:split,right:w,bottom:height}],[(w-ink[0])/2,(w-ink[1])/2])
@@ -141,7 +141,7 @@ fn render(k:FrameKey,p:&Paint,pose:SurfacePose)->(Vec<u32>,u32,u32,[Rect;2]){
     let mut cv=Canvas{w:width,h:height,px:vec![0x0100_0000;(width*height)as usize]};
     for (slot,r) in rects.iter().enumerate(){let i=order[slot];let level=k.levels[i];let (a,b)=&p.masks[slot];let x=pose.x[i];
       let y=|h:i32|r.top+(r.bottom-r.top-h)/2;
-      let color=crate::win_card::taskbar_value_color(level,k.light,k.thresholds[i]);
+      let color=crate::win_card::taskbar_value_color(level,k.light,k.thresholds[i],k.green_indicator,k.red_indicator);
       cv.draw(a,x,y(a.h),if k.icons[i]{fg}else{dim},255);cv.draw(b,x+a.w+gap,y(b.h),color,255);
     }
     // Same composition order as BatteryHub::hover_pixels: content over a separate plate.
@@ -157,7 +157,7 @@ fn render(k:FrameKey,p:&Paint,pose:SurfacePose)->(Vec<u32>,u32,u32,[Rect;2]){
 /// Render the exact taskbar widget pipeline for a Settings preview.
 pub(crate) fn preview_frame(settings:quotahub::settings::Settings,values:[[i32;2];2],levels:[i32;2],indicator:[bool;2],light:bool,dpi:u32)->(Vec<u32>,i32,i32){
  let dpi=dpi.clamp(96,480);
- let key=FrameKey{providers:Some(values),modes:settings.widget_modes,indicator,levels,light,dpi,height:scale(40,dpi),used:[settings.used_for(0),settings.used_for(1)],icons:[settings.icons_for(0),settings.icons_for(1)],thresholds:[settings.threshold_for(0),settings.threshold_for(1)],layout:settings.layout,hover:None};
+ let key=FrameKey{providers:Some(values),modes:settings.widget_modes,indicator,levels,green_indicator:settings.green_indicator,red_indicator:settings.red_indicator,light,dpi,height:scale(40,dpi),used:[settings.used_for(0),settings.used_for(1)],icons:[settings.icons_for(0),settings.icons_for(1)],thresholds:[settings.threshold_for(0),settings.threshold_for(1)],layout:settings.layout,hover:None};
  let paint=prepare(key);let (pixels,width,height,_)=render(key,&paint,paint.pose(key));
  (pixels,width as i32,height as i32)
 }
@@ -171,9 +171,17 @@ pub(crate) fn preview_frame(settings:quotahub::settings::Settings,values:[[i32;2
    assert_eq!(height,40);assert!(width>0);assert_eq!(pixels.len(),(width*height)as usize);assert!(pixels.iter().any(|pixel|pixel>>24>1));
   }
  }
+ #[test] fn native_widget_preview_covers_modes_and_dpi_scales(){
+  for dpi in [96,120,144,192] {for (mode,vertical) in [(0,false),(3,false),(3,true)] {
+   let settings=quotahub::settings::Settings{provider_widget:true,widget_modes:[mode;2],layout:Layout{vertical,..Layout::default()},green_indicator:false,red_indicator:true,..Default::default()};
+   let (pixels,width,height)=preview_frame(settings,[[8,75],[35,92]],[8,35],[false;2],false,dpi);
+   assert_eq!(height,scale(40,dpi));assert!(width>0);assert_eq!(pixels.len(),(width*height)as usize);assert!(pixels.iter().any(|pixel|pixel>>24>1));
+  }}
+ }
  #[test] fn taskbar_mark_gap_matches_batteryhub_strip(){
-  let k=FrameKey{providers:None,modes:[0;2],indicator:[false;2],levels:[-1;2],light:false,dpi:96,height:40,used:[false;2],icons:[true;2],thresholds:[10;2],layout:Layout::default(),hover:None};
+  let k=FrameKey{providers:None,modes:[0;2],indicator:[false;2],levels:[-1;2],green_indicator:true,red_indicator:true,light:false,dpi:96,height:40,used:[false;2],icons:[true;2],thresholds:[10;2],layout:Layout::default(),hover:None};
   assert_eq!(mark_gap(k),5);
+  let g=quotahub::layout::strip_geometry([40,40],8,8);assert_eq!(g.ink_x[1]-g.ink_x[0]-40,8);
   assert_eq!(crate::win_card::logo_mask_tight(1,14).w,14);
  }
  #[test] fn provider_percentages_use_tabular_digit_cells(){
@@ -189,7 +197,7 @@ pub(crate) fn preview_frame(settings:quotahub::settings::Settings,values:[[i32;2
   if let Some(d)=&dir {std::fs::create_dir_all(d).unwrap();}
   for mode in 0..4 {for light in [false,true] {
    let k=FrameKey{providers:Some([[43,78],[65,24]]),modes:[mode;2],indicator:[true,false],
-    levels:[43,65],light,dpi:96,height:40,used:[false;2],icons:[true;2],thresholds:[10;2],layout:Layout::default(),hover:None};
+    levels:[43,65],green_indicator:true,red_indicator:true,light,dpi:96,height:40,used:[false;2],icons:[true;2],thresholds:[10;2],layout:Layout::default(),hover:None};
    let p=prepare(k);let (pixels,w,h,_)=render(k,&p,p.pose(k));
    assert_eq!(pixels.len(),(w*h) as usize);assert!(w>0);
    if let Some(d)=&dir {

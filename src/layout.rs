@@ -65,7 +65,7 @@ pub fn taskbar_surface_height(measured:i32,dpi:u32)->i32 {
     #[test] fn safe_fallback_and_protocol_limit(){assert_eq!(taskbar_surface_height(0,96),48);assert_eq!(taskbar_surface_height(1,96),24);assert_eq!(taskbar_surface_height(999,480),256);}
 }
 
-/// BatteryHub's horizontal layout: 8 DIP outer padding, 14 DIP between items.
+/// QuotaHub's horizontal layout: 8 DIP outer padding, 8 DIP between providers.
 /// Each hit region owns half of the intervening gap. Individual hover plates
 /// extend 7 DIP on both sides of the ink, clipped to their own module.
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
@@ -77,7 +77,7 @@ pub fn strip_geometry(ink:[i32;2],pad:i32,gap:i32)->StripGeometry {
     StripGeometry{width:w,ink_x:[a,b],hits:[(0,split),(split,w)],plates:[((a-half).max(0),(a+ink[0]+half).min(split)),((b-half).max(split),(b+ink[1]+half).min(w))]}
 }
 #[cfg(test)]mod strip_tests{use super::*;
- #[test]fn original_horizontal_padding(){let g=strip_geometry([42,41],8,14);assert_eq!(g.width,113);assert_eq!(g.ink_x,[8,64]);assert_eq!(g.hits,[(0,57),(57,113)]);assert_eq!(g.plates,[(1,57),(57,112)]);}
+ #[test]fn compact_horizontal_padding(){let g=strip_geometry([42,41],8,8);assert_eq!(g.width,107);assert_eq!(g.ink_x,[8,58]);assert_eq!(g.hits,[(0,54),(54,107)]);assert_eq!(g.plates,[(4,54),(54,103)]);}
  #[test]fn different_text_width_and_odd_gap(){let g=strip_geometry([30,51],10,17);assert_eq!(g.width,118);assert_eq!(g.hits,[(0,48),(48,118)]);assert_eq!(g.ink_x,[10,57]);assert_eq!(g.plates,[(2,48),(49,116)]);}
 }
 
