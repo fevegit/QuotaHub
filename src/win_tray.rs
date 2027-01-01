@@ -470,7 +470,8 @@ impl App {
                 if let Some(topic)=self.reset_config.topics[provider].as_deref().filter(|s|quotahub::reset_alerts::valid_topic(s)) {
                     let topic=topic.to_owned();
                     let (title,body)=message.split_once('\n').map_or((message.as_str(),""),|(t,b)|(t,b));
-                    let title=title.to_owned();let body=body.to_owned();
+                    // WinHTTP does not send header text as UTF-8; keep the title ASCII.
+                    let title=title.replace('—',"-");let body=body.to_owned();
                     std::thread::spawn(move||{if let Err(error)=quotahub::update::publish_reset_ntfy(&topic,&title,&body){eprintln!("Mobile reset notification failed: {error}");}});
                 }
             }
@@ -610,6 +611,14 @@ fn register_toasts() {
         }
     }
 }
+/// Title, quota changes and detection line for a reset observed in the user's own account.
+fn local_toast_lines(provider:usize,message:&str)->Option<[String;3]> {
+    let entry=quotahub::reset_alerts::Entry{provider,message:message.into(),observed:0};
+    if !entry.is_local_account_event(){return None;}
+    let state=message.lines().next().unwrap_or("").split_once(" — ").map_or("",|(_,state)|state).trim_end_matches('.');
+    let changes=message.lines().filter(|line|line.contains('→')).collect::<Vec<_>>().join(" · ");
+    Some([format!("{} - {state}",if provider==0{"Codex"}else{"Claude"}),changes,message.lines().last().unwrap_or("").to_string()])
+}
 fn reset_toast(provider:usize,message:&str,url:Option<&str>,at:Option<i64>)->windows::core::Result<()> {
     use windows::{core::HSTRING,Data::Xml::Dom::XmlDocument,UI::Notifications::{ToastNotification,ToastNotificationManager}};
     fn escape(s:&str)->String {s.replace('&',"&amp;").replace('<',"&lt;").replace('>',"&gt;").replace('"',"&quot;").replace('\'',"&apos;")}
@@ -628,7 +637,8 @@ fn reset_toast(provider:usize,message:&str,url:Option<&str>,at:Option<i64>)->win
     let source=url.map(|u|format!(r#"<action content="{}" activationType="protocol" arguments="{}" />"#,if spanish{"Ver anuncio"}else{"View source"},escape(u))).unwrap_or_default();
     let action=format!(r#"<actions>{source}<action content="{}" activationType="system" arguments="dismiss" /></actions>"#,if spanish{"Descartar"}else{"Dismiss"});
     let detail=date.unwrap_or_else(||description.to_string());
-    let xml=format!(r#"<toast scenario="reminder"><visual><binding template="ToastGeneric">{icon}<text>{}</text><text>{}</text><text>{}</text></binding></visual><audio silent="true"/>{action}</toast>"#,escape(&title),escape(&detail),escape(&remaining.unwrap_or_default()));
+    let [title,detail,remaining]=local_toast_lines(provider,message).unwrap_or_else(||[title,detail,remaining.unwrap_or_default()]);
+    let xml=format!(r#"<toast scenario="reminder"><visual><binding template="ToastGeneric">{icon}<text>{}</text><text>{}</text><text>{}</text></binding></visual><audio silent="true"/>{action}</toast>"#,escape(&title),escape(&detail),escape(&remaining));
     let doc=XmlDocument::new()?; doc.LoadXml(&HSTRING::from(xml))?;
     let toast=ToastNotification::CreateToastNotification(&doc)?;
     ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from("QuotaHub.ResetAlerts"))?.Show(&toast)
@@ -857,6 +867,15 @@ pub fn run() {
             }
         }
     }
+}
+#[cfg(test)] mod local_toast_tests {
+ use super::*;
+ #[test] fn account_reset_toast_names_the_state_and_shows_the_change(){
+  let message="Codex — Extraordinary reset applied.\nWeekly limit: 8% → 100%\nDetected directly in your account.\nDetection time: 01/01/2027 · 01:12. Application time: unknown.";
+  let [title,changes,detected]=local_toast_lines(0,message).unwrap();
+  assert_eq!(title,"Codex - Extraordinary reset applied");assert_eq!(changes,"Weekly limit: 8% → 100%");assert!(detected.starts_with("Detection time"));
+  assert!(local_toast_lines(0,"Reset announced").is_none());
+ }
 }
 #[cfg(test)] mod context_menu_tests {
  use super::*;

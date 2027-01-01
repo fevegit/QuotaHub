@@ -21,10 +21,11 @@ redistributing derived files.
 
 ## Rust dependencies
 
-The exact dependency versions are recorded in `Cargo.lock`. Inspect their
-license and advisory data with `cargo tree` and `cargo audit` before each
-release. Runtime dependencies are listed in `Cargo.toml`; transitive crates are
-not copied into the repository.
+Exact versions are recorded in `Cargo.lock`. The crate list and license texts that apply to the Windows binaries are in `docs/THIRD-PARTY-LICENSES.txt`.
+
+## Provider names and marks
+
+The Codex/OpenAI and Claude/Anthropic names and logos (`res/reset-openai*`, `res/reset-claude*`) are trademarks of their owners, used only to identify each provider. They are not covered by the GPL license of this project and no endorsement is implied. See `res/RESET-LOGOS.md`.
 
 ## Windows SDK and system components
 

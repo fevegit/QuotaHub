@@ -149,7 +149,10 @@ impl Canvas {
 
 /// Ink coverage of `text`, cropped to the drawn pixels. Same technique as the original widget:
 impl Mask { pub(crate) fn empty()->Self {Self{w:0,h:0,a:Vec::new()}} }
-pub(crate) fn logo_mask(i:usize, size:i32)->Mask {
+pub(crate) fn logo_mask(i:usize, size:i32)->Mask { scaled_logo(i,size,(size/12).max(0)) }
+/// Full-bleed mark for the stacked widget, where every pixel of a small glyph counts.
+pub(crate) fn logo_mask_tight(i:usize, size:i32)->Mask { scaled_logo(i,size,0) }
+fn scaled_logo(i:usize, size:i32, inset:i32)->Mask {
     const OPENAI:&[u8]=include_bytes!("../res/reset-openai-mask.raw");
     const CLAUDE:&[u8]=include_bytes!("../res/reset-claude-mask.raw");
     const SOURCE:i32=96;
@@ -158,7 +161,7 @@ pub(crate) fn logo_mask(i:usize, size:i32)->Mask {
     let mut bounds=(SOURCE,SOURCE,-1i32,-1i32);
     for y in 0..SOURCE {for x in 0..SOURCE {if src[(y*SOURCE+x)as usize]>8{bounds.0=bounds.0.min(x);bounds.1=bounds.1.min(y);bounds.2=bounds.2.max(x);bounds.3=bounds.3.max(y);}}}
     if bounds.2<bounds.0||bounds.3<bounds.1{return Mask::empty();}
-    let inset=(size/12).max(0);let inner=(size-2*inset).max(1);
+    let inner=(size-2*inset).max(1);
     let sw=bounds.2-bounds.0+1;let sh=bounds.3-bounds.1+1;
     let mut a=Vec::with_capacity((size*size) as usize);
     // The installed provider marks are 96px assets. Area coverage avoids the
@@ -445,7 +448,7 @@ pub fn unified_height(providers:&[Option<quotahub::model::Snapshot>;2],points:&[
   let reset=view.as_ref().and_then(|v|hover_reset(&v.entries,i,now)).is_some();
   let history=settings.hover_graphs&&!quotahub::chart::steps(&points[i],1,now-HISTORY_SPAN,now).is_empty();
   if !(snap.is_some()||reset){continue;}
-  if sections>0{height+=7.;}sections+=1;
+  if sections>0{height+=13.;}sections+=1;
   height+=23.;
   if windows { for w in [snap.and_then(|p|p.five_hour.as_ref()),snap.and_then(|p|p.weekly.as_ref())].into_iter().flatten(){height+=if w.reset_at_unix.is_some(){43.}else{29.};} }
   if credits{height+=18.;}
@@ -466,7 +469,7 @@ pub fn unified(f:&mut CardFonts,s:f32,light:bool,providers:&[Option<quotahub::mo
   let snap=hover_snapshot(providers,i,now,max_age);
   let reset=view.as_ref().and_then(|v|hover_reset(&v.entries,i,now));
   if snap.is_none()&&reset.is_none(){continue;}
-  if shown>0{y+=px(3.);cv.line(pad,y,w-pad,y,px(1.),t.stroke);y+=px(3.);}shown+=1;
+  if shown>0{y+=px(6.);cv.line(pad,y,w-pad,y,px(1.),t.stroke);y+=px(6.);}shown+=1;
   let name=if i==0{"Codex"}else{"Claude"};
   cv.draw(&logo_mask(i,px(18.)),pad,y,fg,255);
   cv.draw(&mask(name,f.name,light),pad+px(25.),y,fg,255);y+=px(23.);

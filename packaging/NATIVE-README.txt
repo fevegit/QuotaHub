@@ -1,4 +1,4 @@
-QuotaHub 0.44.0 - Experimental native portable package (Windows x64)
+QuotaHub 0.45.0 - Experimental native package (Windows x64)
 
 This is NOT a general Windows compatibility release. It includes the native
 adapter and supervisor but not the Windows symbol file. Without the exact local
@@ -26,7 +26,7 @@ if prompted again, decline the download.
 
 Do not run development and installed/portable copies simultaneously. They
 share local settings, history and the single-instance mutex. No auto-update,
-code signing, or broad Windows validation yet. This variant is portable only.
+code signing, or broad Windows validation yet.
 GPL-3.0-or-later. See LICENSE, README.md and QuotaHub-source.zip for source and
 attribution to BatteryHub by ferloom and contributors. Not an OpenAI product.
 

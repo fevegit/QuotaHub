@@ -1,6 +1,27 @@
 # Changelog
 
-## Unreleased
+## 0.45.0 — Multi-provider preview
+
+Added
+- Codex and Claude together: provider cards in the dashboard, one widget and one hover card for both.
+- Widget modes per provider (5-hour, weekly, lowest, both) and horizontal, vertical and individual layouts.
+- Settings with side navigation and live previews drawn by the production renderers.
+- Reset detection from your own quota readings, separate from public announcements, with Windows and ntfy notifications.
+- Banked resets for Codex (read only).
+- Relay: community lead sources and a clearer message format.
+
+Changed
+- New visual design with shared Windows theme colours; simpler context menu.
+- Hover: tighter layout and seven-day area charts.
+
+Fixed
+- Account resets no longer appear in Windows as a "New announcement".
+- Blurry provider marks, including the square plate around the Claude mark.
+- Quota selectors in history and statistics no longer show provider logos.
+- Phone alert titles are sent as ASCII.
+- Yanked `serde` and `pin-project-lite` versions updated.
+
+### Included from earlier unreleased work
 
 - Claude: accept Claude Code accounts that report `authMethod` `oauth_token` (for example from `claude setup-token`). With a subscription plan they are treated like a Claude.ai sign-in. Without a plan (`subscriptionType` null) they are accepted provisionally, only with `apiProvider` `firstParty`, and count as connected only once `/usage` returns real quota rows; their local history is kept apart. API keys and any other `apiProvider` (Bedrock, Vertex, Foundry, gateways) are still rejected.
 - Claude: fixed a hang where a background process started by Claude Code (for example its updater) kept the output pipe open after `claude` exited. The read waited forever while holding the probe lock, so the widget stayed at "Not connected" and Refresh did nothing. The read now stops 3 seconds after the process exits and the probe is always released.

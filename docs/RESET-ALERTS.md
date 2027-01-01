@@ -21,7 +21,7 @@ publish messages. Random 32-byte tokens reduce guessing, but do not authenticate
 the publisher or provide end-to-end encryption. Only public announcement text
 belongs on these topics. Use an authenticated self-hosted relay for sensitive
 messages. The Windows client accepts only HTTPS ntfy.sh and disables redirects.
-No personal quota, account or credential data is sent to the relay.
+The relay receives no account or credential data. When QuotaHub detects a reset in your own account, it publishes the provider, the before and after percentages and the detection time to your private topic.
 
 ## Public alternative
 
@@ -63,23 +63,6 @@ Enable Settings > Appearance > Thread details > Usage limits if supported by
 the installed version. No documented external reset-notification hook was
 identified. QuotaHub does not modify T3 Code or its files.
 
-## Recovery
+## Detection from your own account
 
-Windows executable backups and restaurar.ps1 are under
-LocalAppData/QuotaHub/backup-reset-* or backup-performance-*.
-Restore the previous binaries using the corresponding script.
-For Linux, back up service code and private configuration before upgrading.
-Restore those files and restart the systemd unit. Preserve the event database.
-
-## Validation and performance
-
-Windows release build with experimental-xaml passed. Both providers were
-simulated through the classifier and real ntfy delivery. Restart recovered both
-messages and a second restart retained the same two IDs. Sound output and
-Samsung display require physical confirmation. Windows may suppress balloons.
-
-A five-second idle sample of the installed native preview measured 2 processes
-and 27.2 MiB working set before, versus 2 processes and 31.2 MiB after.
-Both reported 0 ms CPU at the sampling resolution. This short measurement
-does not establish gaming performance or network peak usage. No additional
-resident process was added.
+QuotaHub compares consecutive readings it already makes. A recovery to 90 % or more, at least 35 points up, more than 15 minutes before the scheduled renewal, with unchanged banked resets or a matching public announcement, is reported as applied in your account. Renewals, redeemed credits, account changes and failed readings are not.
