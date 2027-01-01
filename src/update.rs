@@ -896,8 +896,8 @@ pub fn reset_feed_get(url: &str) -> Result<Vec<u8>, String> {
 
 /// Publish one account-level reset event to the configured private ntfy topic.
 /// Topic names are treated as bearer secrets: never log them and never follow redirects.
-pub fn publish_reset_ntfy(topic:&str,title:&str,body:&str)->Result<(),String> {
-    if !valid_reset_notification(topic,title,body) {
+pub fn publish_reset_ntfy(topic:&str,title:&str,body:&str,provider:usize)->Result<(),String> {
+    if !valid_reset_notification(topic,title,body,provider) {
         return Err("Invalid reset notification".into());
     }
     unsafe {
@@ -911,7 +911,9 @@ pub fn publish_reset_ntfy(topic:&str,title:&str,body:&str)->Result<(),String> {
         let path=HSTRING::from(format!("/{topic}"));
         let request=Handle(WinHttpOpenRequest(connect.0,&HSTRING::from("POST"),&path,PCWSTR::null(),PCWSTR::null(),std::ptr::null(),WINHTTP_FLAG_SECURE));
         if request.0.is_null(){return Err("Cannot create notification request".into());}
-        let headers:Vec<u16>=format!("Content-Type: text/plain; charset=utf-8\r\nX-Title: {title}\r\n").encode_utf16().collect();
+        let icon=if provider==0{"openai"}else{"claude"};
+        let icon_url=format!("https://raw.githubusercontent.com/fevegit/QuotaHub/e03827e38b0c74acefc7f8d0fddd6ac46d8a8806/res/reset-{icon}.png");
+        let headers:Vec<u16>=format!("Content-Type: text/plain; charset=utf-8\r\nX-Title: {title}\r\nX-Icon: {icon_url}\r\n").encode_utf16().collect();
         WinHttpAddRequestHeaders(request.0,&headers,WINHTTP_ADDREQ_FLAG_ADD).map_err(|_|"Cannot prepare notification headers".to_string())?;
         WinHttpSendRequest(request.0,None,Some(body.as_ptr() as *const _),body.len() as u32,body.len() as u32,0).map_err(|_|"Cannot send account reset notification".to_string())?;
         WinHttpReceiveResponse(request.0,std::ptr::null_mut()).map_err(|_|"Notification service did not respond".to_string())?;
@@ -921,8 +923,8 @@ pub fn publish_reset_ntfy(topic:&str,title:&str,body:&str)->Result<(),String> {
     }
 }
 
-fn valid_reset_notification(topic:&str,title:&str,body:&str)->bool {
-    (32..=64).contains(&topic.len()) && topic.bytes().all(|c|c.is_ascii_alphanumeric()||matches!(c,b'_'|b'-')) &&
+fn valid_reset_notification(topic:&str,title:&str,body:&str,provider:usize)->bool {
+    provider<2 && (32..=64).contains(&topic.len()) && topic.bytes().all(|c|c.is_ascii_alphanumeric()||matches!(c,b'_'|b'-')) &&
         !title.is_empty() && title.len()<=160 && !title.chars().any(|c|matches!(c,'\r'|'\n')) &&
         !body.is_empty() && body.len()<=1800
 }
@@ -930,10 +932,11 @@ fn valid_reset_notification(topic:&str,title:&str,body:&str)->bool {
     use super::*;
     #[test] fn ntfy_publication_is_limited_to_valid_topics_and_small_single_events(){
         let topic="a".repeat(43);
-        assert!(valid_reset_notification(&topic,"Codex — Reset applied","Weekly quota: 8% → 100%"));
-        assert!(!valid_reset_notification("../private","Codex","event"));
-        assert!(!valid_reset_notification(&topic,"Codex\r\nAuthorization: secret","event"));
-        assert!(!valid_reset_notification(&topic,"Codex","x".repeat(1801).as_str()));
+        assert!(valid_reset_notification(&topic,"Codex - Extraordinary reset applied","Weekly quota: 8% → 100%",0));
+        assert!(!valid_reset_notification(&topic,"Codex","event",2));
+        assert!(!valid_reset_notification("../private","Codex","event",0));
+        assert!(!valid_reset_notification(&topic,"Codex\r\nAuthorization: secret","event",0));
+        assert!(!valid_reset_notification(&topic,"Codex","x".repeat(1801).as_str(),0));
     }
 }
 

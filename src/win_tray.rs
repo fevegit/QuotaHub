@@ -107,6 +107,7 @@ impl App {
         let sample=|provider:Provider,five:i32,weekly:i32,credits:Option<u64>| Snapshot{scope:Some(format!("preview-{}",provider.name().to_lowercase())),fetched_at_unix:now,plan:Some(if provider==Provider::Codex{"ChatGPT Plus"}else{"Claude Pro"}.into()),five_hour:Some(Window{used_percent:100-five,remaining_percent:five,duration_minutes:300,reset_at_unix:Some(now+4*3600)}),weekly:Some(Window{used_percent:100-weekly,remaining_percent:weekly,duration_minutes:10080,reset_at_unix:Some(now+5*86400)}),available_reset_credits:credits};
         let variant=std::env::var("QUOTAHUB_PREVIEW_VARIANT").unwrap_or_default();
         let mut settings=Settings{provider_widget:true,unified_hover:true,hover:true,hover_graphs:true,hover_resets:true,widget_visible:[true;2],widget_modes:if variant=="complete"||variant=="vertical"{[3;2]}else{[0;2]},..Settings::default()};
+        if std::env::args().any(|arg|arg=="--preview-graphs=off"){settings.hover_graphs=false;}
         if variant=="vertical"{settings.layout.set_grouped(true);}
         self.settings=settings;
         let codex=sample(Provider::Codex,75,52,Some(2));self.snapshot=Some(codex.clone());self.scope=codex.scope.clone();self.status="Connected".into();self.last_success=Some(Instant::now());
@@ -465,21 +466,45 @@ impl App {
             if quotahub::reset_alerts::record_local(entry).is_err(){self.history_error=true;}
             let public_already_notified=event.classification==quotahub::local_reset::Classification::ExtraordinaryApplied &&
                 quotahub::local_reset::public_application_already_notified(&public,provider,event.detected_at);
-            if event.classification==quotahub::local_reset::Classification::ExtraordinaryApplied && !public_already_notified && self.reset_config.enabled && !self.reset_config.disabled[provider] {
+            let account_reset=matches!(event.classification,quotahub::local_reset::Classification::ExtraordinaryApplied|quotahub::local_reset::Classification::ManualReset);
+            if account_reset && !(event.classification==quotahub::local_reset::Classification::ExtraordinaryApplied&&public_already_notified) && self.reset_config.enabled && !self.reset_config.disabled[provider] {
                 self.reset_balloon(hwnd,provider,&message);
                 if let Some(topic)=self.reset_config.topics[provider].as_deref().filter(|s|quotahub::reset_alerts::valid_topic(s)) {
                     let topic=topic.to_owned();
-                    let (title,body)=message.split_once('\n').map_or((message.as_str(),""),|(t,b)|(t,b));
-                    // WinHTTP does not send header text as UTF-8; keep the title ASCII.
-                    let title=title.replace('—',"-");let body=body.to_owned();
-                    std::thread::spawn(move||{if let Err(error)=quotahub::update::publish_reset_ntfy(&topic,&title,&body){eprintln!("Mobile reset notification failed: {error}");}});
+                    let state=if event.classification==quotahub::local_reset::Classification::ManualReset{"Banked reset used"}else{"Extraordinary reset applied"};
+                    let title=format!("{} - {state}",if provider==0{"Codex"}else{"Claude"});
+                    if let Some((_,body))=quotahub::local_reset::notification_content(&event){
+                        std::thread::spawn(move||{if let Err(error)=quotahub::update::publish_reset_ntfy(&topic,&title,&body,provider){eprintln!("Mobile reset notification failed: {error}");}});
+                    }
                 }
             }
         }
         if self.local_resets.save().is_err(){self.history_error=true;}
     }
     fn end_notify(&mut self,hwnd:HWND){unsafe{let _=KillTimer(Some(hwnd),NOTIFY_TIMER);let _=Shell_NotifyIconW(NIM_DELETE,&data(hwnd,NOTIFY_UID));if let Some(icon)=self.notify_icon.take(){let _=DestroyIcon(icon);}}}
-    fn notify(&mut self,hwnd:HWND,notices:&[Notice]){if notices.is_empty(){return;}let mut warning=false;let mut text=Vec::new();for n in notices{match *n{Notice::Low(i,v)=>{warning=true;text.push(format!("{}: {v}% {}",tr(if i==0{"5-hour limit"}else{"Weekly limit"}),tr("remaining")));},Notice::Renewed(i)=>text.push(format!("{} · {}",tr(if i==0{"5-hour limit"}else{"Weekly limit"}),tr("renewed")))}}let level=notices.iter().filter_map(|n|if let Notice::Low(_,v)=n{Some(*v)}else{None}).min().unwrap_or(100);let flags:NOTIFY_ICON_INFOTIP_FLAGS=if warning{NIIF_WARNING}else{NIIF_INFO};let Some(icon)=icons::number_icon(&level.to_string(),icons::rgb(100,180,240),level,24,self.light)else{return;};self.end_notify(hwnd);let mut d=data(hwnd,NOTIFY_UID);d.uFlags=NIF_ICON|NIF_MESSAGE|NIF_TIP|NIF_INFO;d.uCallbackMessage=WM_TRAY;d.hIcon=icon;d.dwInfoFlags=flags;icons::fill_wide(&mut d.szTip,"QuotaHub");icons::fill_wide(&mut d.szInfoTitle,&format!("QuotaHub · {}",self.settings.provider.name()));icons::fill_wide(&mut d.szInfo,&text.join("\n"));unsafe{if Shell_NotifyIconW(NIM_ADD,&d).as_bool(){self.notify_icon=Some(icon);SetTimer(Some(hwnd),NOTIFY_TIMER,60000,None);}else{let _=DestroyIcon(icon);}}}
+    fn notify(&mut self,hwnd:HWND,notices:&[Notice]){
+        if notices.is_empty(){return;}
+        let provider=self.settings.provider.index();let brand=self.settings.provider.name();
+        let mut warning=false;let mut renewed=false;let mut lines=Vec::new();let mut renewal_lines=Vec::new();
+        for n in notices {match *n {
+            Notice::Low(i,v)=>{warning=true;lines.push(format!("{}: {v}% {}",tr(if i==0{"5-hour limit"}else{"Weekly limit"}),tr("remaining")));},
+            Notice::Renewed(i)=>{renewed=true;let line=format!("{} · {} · {}",tr(if i==0{"5-hour limit"}else{"Weekly limit"}),tr("Ordinary renewal"),tr("Confirmed in account"));lines.push(line.clone());renewal_lines.push(line);},
+        }}
+        let state=if renewed&&!warning{tr("Ordinary renewal")}else if warning&&!renewed{tr("Low quota warning")}else{tr("Quota update")};
+        let message=format!("{brand} — {state}.\n{}",lines.join("\n"));
+        if reset_toast(provider,&message,None,None).is_ok(){
+            self.end_notify(hwnd);
+            if renewed&&self.reset_config.enabled&&!self.reset_config.disabled[provider] {
+                if let Some(topic)=self.reset_config.topics[provider].as_deref().filter(|s|quotahub::reset_alerts::valid_topic(s)).map(str::to_owned) {
+                    let title=format!("{brand} - Ordinary renewal");let body=renewal_lines.join("\n");
+                    std::thread::spawn(move||{if let Err(error)=quotahub::update::publish_reset_ntfy(&topic,&title,&body,provider){eprintln!("Mobile renewal notification failed: {error}");}});
+                }
+            }
+            return;
+        }
+        let level=notices.iter().filter_map(|n|if let Notice::Low(_,v)=n{Some(*v)}else{None}).min().unwrap_or(100);
+        let flags:NOTIFY_ICON_INFOTIP_FLAGS=if warning{NIIF_WARNING}else{NIIF_INFO};let Some(icon)=icons::number_icon(&level.to_string(),icons::rgb(100,180,240),level,24,self.light)else{return;};self.end_notify(hwnd);let mut d=data(hwnd,NOTIFY_UID);d.uFlags=NIF_ICON|NIF_MESSAGE|NIF_TIP|NIF_INFO;d.uCallbackMessage=WM_TRAY;d.hIcon=icon;d.dwInfoFlags=flags;icons::fill_wide(&mut d.szTip,"QuotaHub");icons::fill_wide(&mut d.szInfoTitle,&format!("QuotaHub · {brand}"));icons::fill_wide(&mut d.szInfo,&lines.join("\n"));unsafe{if Shell_NotifyIconW(NIM_ADD,&d).as_bool(){self.notify_icon=Some(icon);SetTimer(Some(hwnd),NOTIFY_TIMER,60000,None);}else{let _=DestroyIcon(icon);}}
+    }
     fn change_setting(&mut self,hwnd:HWND,cmd:u32){
     if (200..=501).contains(&cmd) {
         use quotahub::reset_alerts::Config;
@@ -516,7 +541,7 @@ impl App {
         match cmd {
             540=>self.settings.provider_widget=!self.settings.provider_widget,
             541=>self.settings.unified_hover=!self.settings.unified_hover,
-            542=>self.settings.hover_graphs=!self.settings.hover_graphs,
+            542=>self.settings.toggle_hover_graphs(),
             543=>self.settings.hover_resets=!self.settings.hover_resets,
             544=>self.settings.widget_reset_indicator=!self.settings.widget_reset_indicator,
             545..=546=>{let i=(cmd-545)as usize;self.settings.widget_visible[i]=!self.settings.widget_visible[i];},
@@ -614,29 +639,43 @@ fn register_toasts() {
 /// Title, quota changes and detection line for a reset observed in the user's own account.
 fn local_toast_lines(provider:usize,message:&str)->Option<[String;3]> {
     let entry=quotahub::reset_alerts::Entry{provider,message:message.into(),observed:0};
-    if !entry.is_local_account_event(){return None;}
-    let state=message.lines().next().unwrap_or("").split_once(" — ").map_or("",|(_,state)|state).trim_end_matches('.');
+    let lower=message.to_lowercase();
+    let state=if lower.contains("extraordinary reset applied")||entry.is_local_account_event(){"Extraordinary reset applied"}
+        else if lower.contains("banked reset used"){"Banked reset used"}
+        else if lower.contains("ordinary renewal"){"Ordinary renewal"}
+        else{return None;};
     let changes=message.lines().filter(|line|line.contains('→')).collect::<Vec<_>>().join(" · ");
-    Some([format!("{} - {state}",if provider==0{"Codex"}else{"Claude"}),changes,message.lines().last().unwrap_or("").to_string()])
+    if changes.is_empty(){return None;}
+    let context=message.lines().skip(1).filter(|line|!line.contains('→')&&!line.trim().is_empty()).collect::<Vec<_>>().join(" · ");
+    Some([format!("{} · {} · {}",if provider==0{"Codex"}else{"Claude"},tr(state),tr("Confirmed in account")),changes,context])
 }
 fn reset_toast(provider:usize,message:&str,url:Option<&str>,at:Option<i64>)->windows::core::Result<()> {
     use windows::{core::HSTRING,Data::Xml::Dom::XmlDocument,UI::Notifications::{ToastNotification,ToastNotificationManager}};
     fn escape(s:&str)->String {s.replace('&',"&amp;").replace('<',"&lt;").replace('>',"&gt;").replace('"',"&quot;").replace('\'',"&apos;")}
     let spanish=i18n::current()==Language::Spanish;
     let lower=message.to_lowercase();
-    let state=if lower.contains("applied:") || lower.contains("has been reset") {if spanish{"Reinicio aplicado"}else{"Reset applied"}}
+    let entry=quotahub::reset_alerts::Entry{provider,message:message.into(),observed:0};
+    let state=if entry.is_local_account_event()||lower.contains("extraordinary reset applied") {if spanish{"Reinicio extraordinario aplicado"}else{"Extraordinary reset applied"}}
+        else if lower.contains("banked reset used"){if spanish{"Crédito de reset utilizado"}else{"Banked reset used"}}
+        else if lower.contains("ordinary renewal"){if spanish{"Renovación ordinaria"}else{"Ordinary renewal"}}
+        else if entry.is_public_application(){if spanish{"Aplicado públicamente"}else{"Applied publicly"}}
         else if lower.contains("changed:") || lower.contains("rescheduled") {if spanish{"Horario modificado"}else{"Time changed"}}
         else if lower.contains("reported announcement") || lower.contains("community lead") {if spanish{"Anuncio de fuente secundaria"}else{"Reported announcement"}}
-        else if at.is_some() {if spanish{"Fecha confirmada"}else{"Date confirmed"}}
-        else {if spanish{"Nuevo anuncio"}else{"New announcement"}};
-    let title=format!("{} - {state}{}",if provider==0{"Codex"}else{"Claude"},if message.starts_with("SIMULATION"){" [TEST]"}else{""});
+        else if entry.is_announcement(){if spanish{"Anuncio público"}else{"Public announcement"}}
+        else if lower.contains("low quota warning"){if spanish{"Aviso de cuota baja"}else{"Low quota warning"}}
+        else {if spanish{"Actualización pública"}else{"Public update"}};
+    let account_confirmed=entry.is_local_account_event()||lower.contains("banked reset used")||lower.contains("ordinary renewal");
+    let title=format!("{} · {state}{}{}",if provider==0{"Codex"}else{"Claude"},if account_confirmed{" · Confirmed in account"}else{""},if message.starts_with("SIMULATION"){" · TEST"}else{""});
     let date=at.and_then(quotahub::reset_alerts::local_datetime);
     let remaining=at.and_then(|t|t.checked_sub(chrono::Utc::now().timestamp())).filter(|s|*s>0).map(|s|format!("{} {}h {}m",if spanish{"Tiempo restante"}else{"Time remaining"},s/3600,(s%3600)/60));
     let description=message.lines().find(|line|!line.starts_with("https://")).unwrap_or("");
     let icon=std::env::var_os("LOCALAPPDATA").map(|p|std::path::PathBuf::from(p).join("QuotaHub").join("icons").join(if provider==0{"openai.png"}else{"claude.png"})).filter(|p|p.is_file()).map(|p|format!(r#"<image placement="appLogoOverride" src="file:///{}" />"#,escape(&p.to_string_lossy().replace('\\',"/").replace(' ',"%20")))).unwrap_or_default();
     let source=url.map(|u|format!(r#"<action content="{}" activationType="protocol" arguments="{}" />"#,if spanish{"Ver anuncio"}else{"View source"},escape(u))).unwrap_or_default();
     let action=format!(r#"<actions>{source}<action content="{}" activationType="system" arguments="dismiss" /></actions>"#,if spanish{"Descartar"}else{"Dismiss"});
-    let detail=date.unwrap_or_else(||description.to_string());
+    let detail=if entry.is_public_application(){description.to_string()}
+        else if entry.is_announcement(){date.map(|d|if spanish{format!("Programado para {d} · anuncio, no aplicación confirmada")}else{format!("Scheduled for {d} · announcement only; not confirmed applied")}).unwrap_or_else(||description.to_string())}
+        else if let Some(line)=message.lines().nth(1){line.to_string()}
+        else{description.to_string()};
     let [title,detail,remaining]=local_toast_lines(provider,message).unwrap_or_else(||[title,detail,remaining.unwrap_or_default()]);
     let xml=format!(r#"<toast scenario="reminder"><visual><binding template="ToastGeneric">{icon}<text>{}</text><text>{}</text><text>{}</text></binding></visual><audio silent="true"/>{action}</toast>"#,escape(&title),escape(&detail),escape(&remaining));
     let doc=XmlDocument::new()?; doc.LoadXml(&HSTRING::from(xml))?;
@@ -873,7 +912,7 @@ pub fn run() {
  #[test] fn account_reset_toast_names_the_state_and_shows_the_change(){
   let message="Codex — Extraordinary reset applied.\nWeekly limit: 8% → 100%\nDetected directly in your account.\nDetection time: 01/01/2027 · 01:12. Application time: unknown.";
   let [title,changes,detected]=local_toast_lines(0,message).unwrap();
-  assert_eq!(title,"Codex - Extraordinary reset applied");assert_eq!(changes,"Weekly limit: 8% → 100%");assert!(detected.starts_with("Detection time"));
+  assert_eq!(title,"Codex · Extraordinary reset applied · Confirmed in account");assert_eq!(changes,"Weekly limit: 8% → 100%");assert!(detected.starts_with("Detected directly in your account."));assert!(detected.contains("Detection time"));
   assert!(local_toast_lines(0,"Reset announced").is_none());
  }
 }

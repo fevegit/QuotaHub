@@ -193,7 +193,7 @@ pub(crate) fn draw_logo(buffer:&mut crate::gui::Buffer,i:usize,x:i32,y:i32,size:
 pub(crate) struct Mask {
     pub(crate) w: i32,
     pub(crate) h: i32,
-    a: Vec<u8>,
+    pub(crate) a: Vec<u8>,
 }
 
 pub(crate) fn mask(text: &str, font: HFONT, dark_on_light: bool) -> Mask {
@@ -258,6 +258,34 @@ pub(crate) fn mask(text: &str, font: HFONT, dark_on_light: bool) -> Mask {
         let _ = DeleteDC(dc);
         out
     }
+}
+
+/// A GDI text mask with equal-width digit cells. Segoe UI keeps its normal letterforms while
+/// percentage columns stay fixed when the value changes from one to three digits.
+pub(crate) fn tabular_mask(text: &str, font: HFONT, dark_on_light: bool) -> Mask {
+    let chars:Vec<char>=text.chars().collect();
+    let glyphs:Vec<Mask>=chars.iter().map(|ch|mask(&ch.to_string(),font,dark_on_light)).collect();
+    let cell=mask("8",font,dark_on_light).w.max(glyphs.iter().zip(&chars).filter(|(_,ch)|ch.is_ascii_digit()).map(|(m,_)|m.w).max().unwrap_or(0));
+    let mut advances=vec![0;chars.len()];let mut i=0;let mut width=0;
+    while i<chars.len(){
+        if chars[i].is_ascii_digit(){let start=i;while i<chars.len()&&chars[i].is_ascii_digit(){i+=1;}let slots=(i-start).max(3);for advance in &mut advances[start..i]{*advance=cell;}width+=cell*slots as i32;}
+        else if chars[i]=='-'||chars[i]=='–'||chars[i]=='—'{advances[i]=cell*3;width+=cell*3;i+=1;}
+        else{advances[i]=glyphs[i].w;width+=glyphs[i].w;i+=1;}
+    }
+    let height = glyphs.iter().map(|m| m.h).max().unwrap_or(0);
+    if width <= 0 || height <= 0 { return Mask::empty(); }
+    let mut out = Mask { w: width, h: height, a: vec![0; (width * height) as usize] };
+    let mut left = 0;
+    for (m, advance) in glyphs.iter().zip(advances) {
+        let x = left + (advance - m.w).max(0) / 2;
+        let y = (height - m.h).max(0) / 2;
+        for row in 0..m.h { for col in 0..m.w {
+            let dst = ((y + row) * width + x + col) as usize;
+            out.a[dst] = out.a[dst].max(m.a[(row * m.w + col) as usize]);
+        }}
+        left += advance;
+    }
+    out
 }
 
 /// Creates a ClearType font, falling back when the preferred face is not installed (GDI would
@@ -381,15 +409,16 @@ impl CardFonts {
 }
 impl Drop for CardFonts{fn drop(&mut self){self.clear();}}
 fn theme(light:bool)->Theme{if light{Theme::light()}else{Theme::dark()}}
-pub fn colors(light:bool)->(COLORREF,COLORREF){let t=theme(light);(t.card,t.stroke)}
+pub fn colors(light:bool)->(COLORREF,COLORREF){let t=theme(light);(t.hover_card,t.hover_stroke)}
 fn local(t:i64,fmt:&str)->String{use chrono::{Local,TimeZone};Local.timestamp_opt(t,0).single().map(|v|v.format(fmt).to_string()).unwrap_or_else(||"Unavailable".into())}
 fn low(light:bool)->COLORREF{theme(light).red}
 pub(crate) fn level_color(v:i32,light:bool,threshold:i32)->COLORREF{let t=theme(light);if v<=threshold{t.red}else{t.green}}
+pub(crate) fn taskbar_value_color(v:i32,light:bool,threshold:i32)->COLORREF{let t=theme(light);if v>=0&&v<=threshold{t.red}else{t.hover_text}}
 // Same padding, row offsets, chart lane height, label margins, fonts and color values as render_card.
 // A quota has a known reset timestamp; chart guides never create measured history.
-pub fn content(f:&mut CardFonts,s:f32,light:bool,i:usize,wnd:Option<&Window>,countdown:&str,points:&[Point],scrub:Option<i32>,threshold:i32,forecast_allowed:bool)->Rc<CardContent>{
- f.ensure(s);let px=|v:f32|(v*s).round()as i32;let w=px(WIDTH);let h=px(HEIGHT);let pad=px(16.);let x1=w-pad;let t=theme(light);
- let fg=t.text;let dim=t.dim;let track=t.track;let grid=gui::mix(t.card,t.stroke,0.55);
+pub fn content(f:&mut CardFonts,s:f32,light:bool,i:usize,wnd:Option<&Window>,countdown:&str,points:&[Point],scrub:Option<i32>,threshold:i32,forecast_allowed:bool,graphs:bool)->Rc<CardContent>{
+ f.ensure(s);let px=|v:f32|(v*s).round()as i32;let w=px(WIDTH);let h=px(if graphs{HEIGHT}else{176.});let pad=px(16.);let x1=w-pad;let t=theme(light);
+ let fg=t.hover_text;let dim=t.hover_dim;let track=t.hover_track;let grid=t.hover_grid;
  let mut cv=Canvas{w,h,px:vec![0;(w*h)as usize]};let mut y=pad;
  let label=if i==0{"5-hour limit"}else{"Weekly limit"};let glyph=quotahub::motion::QUOTA_ICONS[i];
  cv.draw(&mask(glyph,f.icon,light),pad,y+px(2.),fg,255);cv.draw(&mask(tr(label),f.name,light),pad+px(26.),y,fg,255);y+=px(34.);
@@ -398,7 +427,9 @@ pub fn content(f:&mut CardFonts,s:f32,light:bool,i:usize,wnd:Option<&Window>,cou
  cv.draw(&mask(tr(countdown),f.small,light),pad,y,if wnd.is_some(){fg}else{dim},255);y+=px(22.);
  cv.fill_rrect(pad,y,x1,y+px(6.),px(3.),track,255);
  if let Some(v)=wnd.filter(|v|v.remaining_percent>0){let fill=(x1-pad)*v.remaining_percent/100;cv.fill_rrect(pad,y,pad+fill.max(px(6.)).min(x1-pad),y+px(6.),px(3.),color,255);}
- y+=px(18.);let reset=wnd.and_then(|v|v.reset_at_unix).map(|t|local(t,if current()==Language::English {"%d %b, %H:%M:%S"}else{"%d/%m, %H:%M:%S"})).unwrap_or_else(||"Reset time unavailable".into());cv.draw(&mask(tr(&reset),f.small,light),pad,y,dim,255);y+=px(30.);let title_y=y;y+=px(22.);
+ y+=px(18.);let reset=wnd.and_then(|v|v.reset_at_unix).map(|t|local(t,if current()==Language::English {"%d %b, %H:%M:%S"}else{"%d/%m, %H:%M:%S"})).unwrap_or_else(||"Reset time unavailable".into());cv.draw(&mask(tr(&reset),f.small,light),pad,y,dim,255);y+=px(30.);
+ if !graphs{return Rc::new(CardContent{sig:0,key:i.to_string(),w,h,px:cv.px,half:Default::default()});}
+ let title_y=y;y+=px(22.);
  let top=y;let bottom=top+px(80.);let end=chrono::Utc::now().timestamp();let span=if i==0{18000}else{86400};let start=end-span;
  let projection=wnd.filter(|_|forecast_allowed).and_then(|v|quotahub::forecast::projection(points,i,end,v.remaining_percent,v.reset_at_unix,end+span));
  // BatteryHub-style past/now/future axis only when a usable forecast exists.
@@ -430,16 +461,16 @@ fn hover_snapshot<'a>(providers:&'a [Option<quotahub::model::Snapshot>;2],i:usiz
  providers[i].as_ref().filter(|p|now.saturating_sub(p.fetched_at_unix)<=max_age)
 }
 fn hover_reset<'a>(entries:&'a [quotahub::reset_alerts::Entry],i:usize,now:i64)->Option<&'a quotahub::reset_alerts::Entry>{
- entries.iter().rev().find(|e|e.provider==i&&!e.is_test()&&(upcoming(e,now)||e.is_local_account_event()||e.is_public_application()))
+ entries.iter().rev().find(|e|e.provider==i&&!e.is_test()&&(upcoming(e,now)||e.is_account_confirmation()||e.is_public_application()))
 }
 pub(crate) fn reset_context(e:&quotahub::reset_alerts::Entry)->&'static str{
- if e.is_local_account_event(){"Account · Applied"}else if e.is_public_application(){"Public feed · Applied"}else if e.is_announcement(){"Public announcement"}else{"Reset update"}
+ if e.is_account_confirmation(){"Confirmed in account"}else if e.is_public_application(){"Applied publicly"}else if e.is_announcement(){"Public announcement"}else{"Reset update"}
 }
 const HISTORY_SPAN:i64=7*86400;
 pub fn unified_height(providers:&[Option<quotahub::model::Snapshot>;2],points:&[std::sync::Arc<Vec<Point>>;2],settings:quotahub::settings::Settings)->f32{
  let now=chrono::Utc::now().timestamp();let max_age=settings.interval_secs.max(300)as i64*3;
  let view=if settings.hover_resets{Some(quotahub::reset_alerts::view())}else{None};
- let mut height=14.;let mut sections=0;
+ let mut height=16.;let mut sections=0;
  for i in 0..2 {
   if !settings.hover_providers[i]{continue;}
   let snap=hover_snapshot(providers,i,now,max_age);
@@ -452,15 +483,15 @@ pub fn unified_height(providers:&[Option<quotahub::model::Snapshot>;2],points:&[
   height+=23.;
   if windows { for w in [snap.and_then(|p|p.five_hour.as_ref()),snap.and_then(|p|p.weekly.as_ref())].into_iter().flatten(){height+=if w.reset_at_unix.is_some(){43.}else{29.};} }
   if credits{height+=18.;}
-  if reset{height+=18.;if view.as_ref().and_then(|v|hover_reset(&v.entries,i,now)).and_then(|e|if e.is_local_account_event()||e.is_public_application(){Some(e.observed)}else{e.announced_at()}).is_some(){height+=13.;}}
+  if reset{height+=18.;if view.as_ref().and_then(|v|hover_reset(&v.entries,i,now)).and_then(|e|if e.is_account_confirmation()||e.is_public_application(){Some(e.observed)}else{e.announced_at()}).is_some(){height+=13.;}}
   if history{height+=44.;}
  }
  if sections==0{0.}else{height+14.}
 }
 pub fn unified(f:&mut CardFonts,s:f32,light:bool,providers:&[Option<quotahub::model::Snapshot>;2],points:&[std::sync::Arc<Vec<Point>>;2],settings:quotahub::settings::Settings)->Rc<CardContent>{
  f.ensure(s);let px=|v:f32|(v*s).round() as i32;
- let w=px(WIDTH);let h=px(unified_height(providers,points,settings).max(1.));let pad=px(14.);
- let t=theme(light);let fg=t.text;let dim=t.dim;let accent=t.green;
+ let w=px(WIDTH);let h=px(unified_height(providers,points,settings).max(1.));let pad=px(16.);
+ let t=theme(light);let fg=t.hover_text;let dim=t.hover_dim;let accent=t.green;
  let mut cv=Canvas{w,h,px:vec![0;(w*h) as usize]};
  let mut y=pad;let now=chrono::Utc::now().timestamp();let max_age=settings.interval_secs.max(300)as i64*3;
  let view=if settings.hover_resets{Some(quotahub::reset_alerts::view())}else{None};let mut shown=0;
@@ -469,23 +500,22 @@ pub fn unified(f:&mut CardFonts,s:f32,light:bool,providers:&[Option<quotahub::mo
   let snap=hover_snapshot(providers,i,now,max_age);
   let reset=view.as_ref().and_then(|v|hover_reset(&v.entries,i,now));
   if snap.is_none()&&reset.is_none(){continue;}
-  if shown>0{y+=px(6.);cv.line(pad,y,w-pad,y,px(1.),t.stroke);y+=px(6.);}shown+=1;
+  if shown>0{y+=px(6.);cv.line(pad,y,w-pad,y,px(1.),t.hover_stroke);y+=px(6.);}shown+=1;
   let name=if i==0{"Codex"}else{"Claude"};
-  cv.draw(&logo_mask(i,px(18.)),pad,y,fg,255);
-  cv.draw(&mask(name,f.name,light),pad+px(25.),y,fg,255);y+=px(23.);
+  cv.draw(&logo_mask(i,px(16.)),pad,y,fg,255);
+  cv.draw(&mask(name,f.name,light),pad+px(26.),y,fg,255);y+=px(23.);
   if let Some(p)=snap {for (label,window) in [("5-hour",p.five_hour.as_ref()),("Weekly",p.weekly.as_ref())]{let Some(window)=window else{continue;};
-    let accent=level_color(window.remaining_percent,light,settings.threshold_for(i));
     cv.draw(&mask(tr(label),f.small,light),pad,y+px(2.),dim,255);
-    let percent=mask(&format!("{}%",window.remaining_percent),f.value,light);cv.draw(&percent,w-pad-percent.w,y-px(3.),accent,255);
-    let bar_y=y+px(20.);cv.fill_rrect(pad,bar_y,w-pad,bar_y+px(4.),px(2.),if light{rgb(214,214,214)}else{rgb(80,80,80)},255);
-    if window.remaining_percent>0{cv.fill_rrect(pad,bar_y,pad+((w-2*pad)*window.remaining_percent/100).max(px(4.)),bar_y+px(4.),px(2.),accent,255);}
+    let percent=tabular_mask(&format!("{}%",window.remaining_percent),f.value,light);let value_color=taskbar_value_color(window.remaining_percent,light,settings.threshold_for(i));cv.draw(&percent,w-pad-percent.w,y-px(3.),value_color,255);
+    let bar_y=y+px(20.);cv.fill_rrect(pad,bar_y,w-pad,bar_y+px(6.),px(3.),t.hover_track,255);
+    if window.remaining_percent>0{cv.fill_rrect(pad,bar_y,pad+((w-2*pad)*window.remaining_percent/100).max(px(6.)),bar_y+px(6.),px(3.),level_color(window.remaining_percent,light,settings.threshold_for(i)),255);}
     if let Some(t)=window.reset_at_unix{let mins=(t-now).max(0).saturating_add(59)/60;let text=if t<=now{"Reset due".to_owned()}else if mins>=1440{format!("{} {}d {}h",tr("Resets in"),mins/1440,mins%1440/60)}else{format!("{} {}h {}m",tr("Resets in"),mins/60,mins%60)};
       cv.draw(&mask(&text,f.small,light),pad,bar_y+px(6.),dim,255);y+=px(43.);
     }else{y+=px(29.);}
   }}
   if let Some(credits)=snap.and_then(|p|p.available_reset_credits){let label=mask(tr("Banked resets"),f.small,light);cv.draw(&label,pad,y,dim,255);let value=mask(&credits.to_string(),f.name,light);cv.draw(&value,w-pad-value.w,y,fg,255);y+=px(18.);}
   if let Some(e)=reset{let status=tr(reset_context(e));cv.draw(&mask(status,f.small,light),pad,y,fg,255);y+=px(14.);
-    let (at,label)=if e.is_local_account_event(){(Some(e.observed),"Detected")}else if e.is_public_application(){(Some(e.observed),"Seen in public feed")}else{(e.announced_at(),"Announced")};
+    let (at,label)=if e.is_account_confirmation(){(Some(e.observed),"Detected")}else if e.is_public_application(){(Some(e.observed),"Seen in public feed")}else{(e.announced_at(),"Announced")};
     if let Some(at)=at{let date=quotahub::reset_alerts::local_datetime(at).unwrap_or_default();let line=format!("{} · {date}",tr(label));cv.draw(&mask(&line,f.small,light),pad,y,dim,255);y+=px(13.);}
   }
   if settings.hover_graphs{let start=now-HISTORY_SPAN;let steps=quotahub::chart::steps(&points[i],1,start,now);if !steps.is_empty(){
@@ -530,7 +560,7 @@ impl Compositor {
  use super::*;
  #[test] fn hover_and_xaml_share_windows_theme_colors(){
   for (light,expected) in [(false,Theme::dark()),(true,Theme::light())]{
-   assert_eq!(colors(light),(expected.card,expected.stroke));
+   assert_eq!(colors(light),(expected.hover_card,expected.hover_stroke));
    assert_eq!(level_color(75,light,10),expected.green);
    assert_eq!(level_color(5,light,10),expected.red);
   }
@@ -548,5 +578,12 @@ impl Compositor {
   let one=unified_height(&providers,&points,settings);assert!(one<HEIGHT);assert!(one>0.);
   providers[1]=Some(snap);settings.hover_providers=[true,true];assert!(unified_height(&providers,&points,settings)>one);
   settings.hover_providers=[false,false];assert_eq!(unified_height(&providers,&points,settings),0.);
+ }
+ #[test] fn hidden_history_graph_has_no_chart_height_or_pixels(){
+  let now=chrono::Utc::now().timestamp();let window=Window{used_percent:25,remaining_percent:75,duration_minutes:300,reset_at_unix:Some(now+3600)};
+  let points=vec![Point{cadence:60,at:now-600,remaining:[Some(70),None],resets:[None;2]},Point{cadence:60,at:now,remaining:[Some(75),None],resets:[None;2]}];
+  let mut fonts=CardFonts::default();let hidden=content(&mut fonts,1.,false,0,Some(&window),"Resets in 1h",&points,None,10,false,false);
+  let shown=content(&mut fonts,1.,false,0,Some(&window),"Resets in 1h",&points,None,10,false,true);
+  assert_eq!(hidden.h,176);assert_eq!(shown.h,HEIGHT as i32);assert_eq!(hidden.px.len(),hidden.w as usize*hidden.h as usize);assert!(hidden.h<shown.h);
  }
 }

@@ -105,7 +105,8 @@ pub fn local_datetime(timestamp:i64)->Option<String> {
 }
 impl Entry {
     pub fn is_local_account_event(&self)->bool {let s=self.message.to_lowercase();s.contains("extraordinary reset applied")||s.contains("reinicio extraordinario aplicado")||s.contains("reset extraordinario aplicado")}
-    pub fn is_public_application(&self)->bool {let s=self.message.to_lowercase();!self.is_local_account_event()&&(s.contains("reset aplicado")||s.contains("reset applied")||s.contains("reset confirmado")||s.contains("reset confirmed")||s.contains("has been reset")||s.contains("have been reset")||s.contains("were reset"))}
+    pub fn is_account_confirmation(&self)->bool {let s=self.message.to_lowercase();self.is_local_account_event()||s.contains("detected directly in your account")||s.contains("confirmed in account")||s.contains("confirmado en tu cuenta")||s.contains("detectado directamente en tu cuenta")}
+    pub fn is_public_application(&self)->bool {let s=self.message.to_lowercase();!self.is_account_confirmation()&&(s.contains("reset aplicado")||s.contains("reset applied")||s.contains("reset confirmado")||s.contains("reset confirmed")||s.contains("aplicado públicamente")||s.contains("applied publicly")||s.contains("has been reset")||s.contains("have been reset")||s.contains("were reset"))}
     pub fn is_announcement(&self)->bool {let s=self.message.to_lowercase();s.contains("announced")||s.contains("announcement")||s.contains("scheduled")||s.contains("anunciado")||s.contains("programado")||s.contains("will reset")||s.contains("will be reset")}
     pub fn is_test(&self)->bool {
         let s=self.message.to_lowercase();

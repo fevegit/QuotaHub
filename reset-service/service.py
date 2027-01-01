@@ -16,9 +16,10 @@ import sysnote
 
 def mobile_message(provider, kind, title, url, timezone_name=None):
     brand = 'Codex' if provider == 'openai' else 'Claude'
-    state = ('Reset aplicado' if 'applied' in kind else 'Horario modificado' if 'changed' in kind else
-             'Reset confirmado' if 'announced' in kind and re.search(r'\d{4}-\d{2}-\d{2}T', title) else
-             'Anuncio de fuente secundaria' if 'reported' in kind or 'lead' in kind else 'Reset anunciado')
+    state = ('Aplicado públicamente' if 'applied' in kind else
+             'Horario público modificado' if 'changed' in kind else
+             'Anuncio de fuente secundaria' if 'reported' in kind or 'lead' in kind else
+             'Anuncio público')
     _, times = revision_key(provider, url, kind, title, '')
     detail = 'Fecha pendiente de confirmación'
     if times:
@@ -27,7 +28,7 @@ def mobile_message(provider, kind, title, url, timezone_name=None):
             local = instant.astimezone(ZoneInfo(timezone_name)) if timezone_name else instant.astimezone()
         except ZoneInfoNotFoundError:
             local = instant.astimezone()
-        detail = local.strftime('%d/%m/%Y · %H:%M')
+        detail = "Programado para " + local.strftime("%d/%m/%Y · %H:%M")
         minutes = int((instant - datetime.datetime.now(datetime.timezone.utc)).total_seconds() // 60)
         if minutes > 0:
             detail += f'\nTiempo restante {minutes//60} h {minutes%60} min'
@@ -40,7 +41,8 @@ def mobile_message(provider, kind, title, url, timezone_name=None):
         headers['X-Actions'] = 'view, Ver anuncio, ' + url
         headers['X-Click'] = url
     # Keep the original message and ISO timestamp for the Windows client.
-    body = f'{title.removeprefix(kind + chr(58)).strip()}\n{detail}\n{url}'
+    summary = title.removeprefix(kind + chr(58)).strip()
+    body = f'{summary[:150]}\n{detail}'
     return body.encode(), headers
 
 def entries(data):

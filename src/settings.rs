@@ -9,6 +9,7 @@ impl Default for Settings { fn default()->Self{Self{language:Default::default(),
 #[serde(default)]
 pub struct CounterPrefs {pub icons:Option<bool>,pub used:Option<bool>,pub hover:Option<bool>,pub alerts:Option<bool>,pub threshold:Option<i32>,pub renewal:Option<bool>}
 impl Settings {
+    pub fn toggle_hover_graphs(&mut self) {self.hover_graphs=!self.hover_graphs;}
     pub fn icons_for(self,i:usize)->bool{self.counters[i].icons.unwrap_or(self.layout.icons)}
     pub fn used_for(self,i:usize)->bool{self.counters[i].used.unwrap_or(self.show_used)}
     pub fn hover_for(self,i:usize)->bool{self.counters[i].hover.unwrap_or(self.hover)}
@@ -51,3 +52,4 @@ pub fn write_json<T:Serialize>(p:&Path,v:&T)->io::Result<()> {let parent=p.paren
 #[cfg(test)]mod provider_tests{use super::*;use crate::provider::Provider;#[test]fn provider_defaults_to_codex_and_persists(){let mut s:Settings=serde_json::from_str("{}").unwrap();assert_eq!(s.provider,Provider::Codex);s.provider=Provider::Claude;assert_eq!(serde_json::from_str::<Settings>(&serde_json::to_string(&s).unwrap()).unwrap().provider,Provider::Claude);assert_eq!(serde_json::from_str::<Settings>(r#"{"provider":"unknown"}"#).unwrap().provider,Provider::Codex);}}
 
 #[cfg(test)]mod display_tests{use super::*;#[test]fn automatic_default_and_display_roundtrip(){let mut s:Settings=serde_json::from_str("{}").unwrap();assert_eq!(s.dashboard_display,0);s.dashboard_display=3;assert_eq!(serde_json::from_str::<Settings>(&serde_json::to_string(&s).unwrap()).unwrap(),s);}}
+#[cfg(test)] mod hover_graph_tests{use super::*;#[test]fn disabling_hover_graphs_keeps_history_collection_enabled(){let mut s=Settings::default();assert!(s.hover_graphs&&s.keep_history);s.toggle_hover_graphs();assert!(!s.hover_graphs&&s.keep_history);let saved=serde_json::from_str::<Settings>(&serde_json::to_string(&s).unwrap()).unwrap();assert!(!saved.hover_graphs&&saved.keep_history);}}

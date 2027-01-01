@@ -214,7 +214,7 @@ fn settings_hover_preview(c:&mut Draw,d:&Data,selected:usize,a:Settings,preview_
   let window=d.providers[index].as_ref().and_then(|p|p.five_hour.as_ref());
   let points=d.provider_points[index].as_ref();
   let countdown=window.and_then(|w|w.reset_at_unix).map(|at|remain(Some(at))).unwrap_or_default();
-  win_card::content(preview_fonts,c.s,light,0,window,&countdown,points,None,a.threshold_for(index),false)
+  win_card::content(preview_fonts,c.s,light,index,window,&countdown,points,None,a.threshold_for(index),false,a.hover_graphs)
  };
  let (fill,stroke)=win_card::colors(light);let x=c.px_x(444.).round();let y=c.px(116.).round();
  c.b.card(x,y,content.w as f32,content.h as f32,8.*c.s,fill,stroke);c.pixels(444.,116.,content.w,content.h,&content.px);
@@ -256,7 +256,7 @@ fn settings_page(c:&mut Draw,d:&Data,selected:usize,tab:usize,preview_fonts:&mut
   for (i,e) in v.entries.iter().rev().skip(v.page*3).take(3).enumerate() {
    let label=if e.provider==0{"Codex"}else{"Claude"};
    let summary=e.message.lines().next().unwrap_or("").chars().take(38).collect::<String>();
-   let local=e.is_local_account_event();
+   let local=e.is_account_confirmation();
    let applied=e.is_public_application();
    let when=if local||applied {quotahub::reset_alerts::local_datetime(e.observed)} else {e.announced_at().and_then(quotahub::reset_alerts::local_datetime)};
    let state=if local||applied||e.is_announcement(){win_card::reset_context(e)}else{&summary};
@@ -280,6 +280,7 @@ fn settings_page(c:&mut Draw,d:&Data,selected:usize,tab:usize,preview_fonts:&mut
   } else {
    for (y,label) in [(82.,"Unified hover"),(160.,"Providers"),(238.,"History graphs and resets")] {c.tx(label,44.,y,350.,24.,14.,600,t.text);}
    settings_hover_preview(c,d,selected,a,preview_fonts);
+   c.tx("Hides chart, labels and reserved space. History keeps collecting.",44.,312.,370.,36.,12.,400,t.dim);
   }
   return;
  }
@@ -474,7 +475,7 @@ fn present_hover(h:HWND,force:bool){if h.0.is_null(){return;}STATE.with(|s|{
    *content=Some(win_card::unified(hover_fonts,scale,light,providers,provider_points,settings));
   } else {
   let State{data,hover_fonts,scrub,content,..}=&mut *s;let v=data.window(target.index);let reset=v.and_then(|v|v.reset_at_unix);let countdown=if reset.is_some_and(|r|r<=now()){"Reset due · awaiting refresh".into()}else if reset.is_some(){format!("{} {}",tr("Resets in"),remain(reset))}else{"Reset time unavailable".into()};
-  *content=Some(win_card::content(hover_fonts,scale,light,target.index,v,&countdown,&data.points,*scrub,data.settings.threshold_for(target.index),!data.stale&&data.status=="Connected"));
+  *content=Some(win_card::content(hover_fonts,scale,light,target.index,v,&countdown,&data.points,*scrub,data.settings.threshold_for(target.index),!data.stale&&data.status=="Connected",data.settings.hover_graphs));
   }
  }
  let Some(content)=s.content.clone()else{return;};let (mut t,mut showing,mut initial)=(1.,true,255u8);let mut old=None;let mut bounds=None;

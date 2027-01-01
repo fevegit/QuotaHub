@@ -93,8 +93,8 @@ impl Paint {
     }
     fn identity_ink(&self,k:FrameKey)->[i32;2] {let order=k.layout.order();let mut out=[0;2];for slot in 0..2{out[order[slot]]=self.ink[slot];}out}
 }
-/// Stacked logos are 2px wider than before; the gap gives those 2px back.
-fn mark_gap(k:FrameKey)->i32{if k.layout.stacked()&&k.providers.is_some(){3}else{5}}
+/// BatteryHub's taskbar strip uses 5 DIP between each provider mark and value.
+fn mark_gap(_:FrameKey)->i32{5}
 fn prepare(k:FrameKey)->Paint{
     let height=k.height;let s=|v|scale(v,k.dpi);let order=k.layout.order();let stacked=k.layout.stacked();
     let font=make_font(s(if stacked{12}else{13}),400,"Segoe UI Variable Text","Segoe UI",s(12));
@@ -107,11 +107,11 @@ fn prepare(k:FrameKey)->Paint{
         let value=match k.modes[i] {0=>fmt(v[0]),1=>fmt(v[1]),2=>fmt(v.into_iter().filter(|n|*n>=0).min().unwrap_or(-1)),_=>format!("{}/{}",fmt(v[0]),fmt(v[1]))};
         let value=if k.indicator[i] {format!("{value} *")} else {value};
         let mark=if stacked{crate::win_card::logo_mask_tight(i,s(14))}else{crate::win_card::logo_mask(i,s(16))};
-        return (mark,mask(&value,font,k.light));
+        return (mark,crate::win_card::tabular_mask(&value,font,k.light));
       }
       let label=if k.icons[i]{quotahub::motion::QUOTA_ICONS[i]}else if i==0{"5h"}else{"7d"};
       let level=k.levels[i];let value=if level<0{"–".to_owned()}else{format!("{}%",if k.used[i]{100-level}else{level})};
-      (mask(label,if k.icons[i]{symbol}else{font},k.light),mask(&value,font,k.light))
+      (mask(label,if k.icons[i]{symbol}else{font},k.light),crate::win_card::tabular_mask(&value,font,k.light))
     });
     unsafe{let _=DeleteObject(HGDIOBJ(font.0));let _=DeleteObject(HGDIOBJ(symbol.0));}
     let gap=s(mark_gap(k));let ink=masks.each_ref().map(|(a,b)|a.w+gap+b.w);
@@ -141,7 +141,7 @@ fn render(k:FrameKey,p:&Paint,pose:SurfacePose)->(Vec<u32>,u32,u32,[Rect;2]){
     let mut cv=Canvas{w:width,h:height,px:vec![0x0100_0000;(width*height)as usize]};
     for (slot,r) in rects.iter().enumerate(){let i=order[slot];let level=k.levels[i];let (a,b)=&p.masks[slot];let x=pose.x[i];
       let y=|h:i32|r.top+(r.bottom-r.top-h)/2;
-      let color=if level>=0{crate::win_card::level_color(level,k.light,k.thresholds[i])}else{fg};
+      let color=crate::win_card::taskbar_value_color(level,k.light,k.thresholds[i]);
       cv.draw(a,x,y(a.h),if k.icons[i]{fg}else{dim},255);cv.draw(b,x+a.w+gap,y(b.h),color,255);
     }
     // Same composition order as BatteryHub::hover_pixels: content over a separate plate.
@@ -171,9 +171,18 @@ pub(crate) fn preview_frame(settings:quotahub::settings::Settings,values:[[i32;2
    assert_eq!(height,40);assert!(width>0);assert_eq!(pixels.len(),(width*height)as usize);assert!(pixels.iter().any(|pixel|pixel>>24>1));
   }
  }
- #[test] fn stacked_marks_grow_without_widening_the_widget(){
-  for dpi in [96,144,192]{let s=|v|scale(v,dpi);assert_eq!(s(14)+s(3),s(12)+s(5),"dpi {dpi}");}
+ #[test] fn taskbar_mark_gap_matches_batteryhub_strip(){
+  let k=FrameKey{providers:None,modes:[0;2],indicator:[false;2],levels:[-1;2],light:false,dpi:96,height:40,used:[false;2],icons:[true;2],thresholds:[10;2],layout:Layout::default(),hover:None};
+  assert_eq!(mark_gap(k),5);
   assert_eq!(crate::win_card::logo_mask_tight(1,14).w,14);
+ }
+ #[test] fn provider_percentages_use_tabular_digit_cells(){
+  let font=make_font(13,400,"Segoe UI Variable Text","Segoe UI",12);
+  let widths=["8","88","100","-"].map(|text|crate::win_card::tabular_mask(text,font,false).w);
+  assert!(widths.iter().all(|w|*w==widths[0]));
+  let percents=["8%","88%","100%"].map(|text|crate::win_card::tabular_mask(text,font,false).w);
+  assert!(percents.iter().all(|w|*w==percents[0]));
+  unsafe{let _=windows::Win32::Graphics::Gdi::DeleteObject(windows::Win32::Graphics::Gdi::HGDIOBJ(font.0));}
  }
  #[test] fn render_provider_modes(){
   let dir=std::env::var_os("QUOTAHUB_RENDER_DIR").map(std::path::PathBuf::from);

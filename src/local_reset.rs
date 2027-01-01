@@ -95,11 +95,29 @@ fn classify_window(old:&WindowReading,new:&WindowReading,old_credits:Option<u64>
 
 pub fn event_message(event:&Event)->String {
     let provider=if event.provider==0{"Codex"}else{"Claude"};
-    let state=crate::i18n::tr(match event.classification {Classification::ExtraordinaryApplied=>"Extraordinary reset applied",Classification::ManualReset=>"Manual reset detected",Classification::OrdinaryRenewal=>"Scheduled renewal detected",Classification::AccountChanged=>"Account changed",_=>"Quota recovery needs review"});
+    let state=crate::i18n::tr(match event.classification {Classification::ExtraordinaryApplied=>"Extraordinary reset applied",Classification::ManualReset=>"Banked reset used",Classification::OrdinaryRenewal=>"Ordinary renewal",Classification::AccountChanged=>"Account changed",_=>"Quota recovery needs review"});
     let changes=event.changes.iter().map(|c|format!("{}: {}% → {}%",crate::i18n::tr(if c.index==0{"5-hour limit"}else{"Weekly limit"}),c.before,c.after)).collect::<Vec<_>>().join("\n");
     let detected=crate::reset_alerts::local_datetime(event.detected_at).unwrap_or_else(||"Unknown".into());
     let origin=crate::i18n::tr(if event.public_correlated{"Direct account reading; correlated with a prior public announcement."}else{"Detected directly in your account."});
     format!("{provider} — {state}.\n{changes}\n{origin}\n{}: {detected}. {}",crate::i18n::tr("Detection time"),crate::i18n::tr("Application time: unknown."))
+}
+
+/// Short native and mobile copy for reset changes whose classification is supported by account
+/// readings. Public-feed announcements and applications use their own notification copy.
+pub fn notification_content(event:&Event)->Option<(String,String)> {
+    let state=match event.classification {
+        Classification::ExtraordinaryApplied=>"Extraordinary reset applied",
+        Classification::ManualReset=>"Banked reset used",
+        Classification::OrdinaryRenewal=>"Ordinary renewal",
+        _=>return None,
+    };
+    let provider=if event.provider==0{"Codex"}else{"Claude"};
+    let changes=event.changes.iter().map(|c|format!("{} {}% → {}%",crate::i18n::tr(if c.index==0{"5-hour limit"}else{"Weekly limit"}),c.before,c.after)).collect::<Vec<_>>().join(" · ");
+    let detected=crate::reset_alerts::local_datetime(event.detected_at).unwrap_or_else(||"Unknown".into());
+    let mut status=crate::i18n::tr("Confirmed in account").to_string();
+    if event.public_correlated {status.push_str(&format!(" · {}",crate::i18n::tr("Correlated with public announcement")));}
+    let timing=format!("{} {detected} · {}",crate::i18n::tr("Detected"),crate::i18n::tr("Application time: unknown."));
+    Some((format!("{provider} · {}",crate::i18n::tr(state)),format!("{changes}\n{status} · {timing}")))
 }
 
 pub fn public_application_already_notified(entries:&[Entry],provider:usize,detected_at:i64)->bool {
@@ -123,4 +141,16 @@ pub fn public_application_already_notified(entries:&[Entry],provider:usize,detec
     #[test] fn read_errors_do_not_change_the_saved_baseline(){assert_eq!(Tracker::last_error(1),Classification::ReadingError);}
     #[test] fn recent_public_application_suppresses_duplicate_local_delivery(){let e=Entry{provider:0,message:"Reset applied".into(),observed:1050};assert!(public_application_already_notified(&[e.clone()],0,1100));assert!(!public_application_already_notified(&[e],1,1100));}
     #[test] fn persisted_baseline_detects_a_reset_after_restart_without_duplicates(){let mut first=Tracker::default();first.observe(0,&snap("a",1000,8,900000,Some(2)),&[]);let json=serde_json::to_string(&first).unwrap();let mut resumed:Tracker=serde_json::from_str(&json).unwrap();let next=snap("a",1100,100,900000,Some(2));let events=resumed.observe(0,&next,&[]);assert_eq!(events[0].classification,Classification::ExtraordinaryApplied);assert!(resumed.observe(0,&next,&[]).is_empty());}
+}
+
+#[cfg(test)] mod notification_copy_tests {
+    use super::*;
+    fn event(classification:Classification)->Event {Event{id:"e".into(),provider:0,classification,changes:vec![WindowChange{index:1,before:8,after:100,classification}],detected_at:1_798_894_320,public_correlated:true}}
+    #[test] fn account_notifications_distinguish_reset_kinds_and_confirm_source(){
+        let extraordinary=notification_content(&event(Classification::ExtraordinaryApplied)).unwrap();
+        assert!(extraordinary.0.contains("Extraordinary reset applied"));assert!(extraordinary.1.contains("Confirmed in account"));assert!(extraordinary.1.contains("Application time: unknown."));assert!(extraordinary.1.contains("Correlated with public announcement"));
+        assert!(notification_content(&event(Classification::ManualReset)).unwrap().0.contains("Banked reset used"));
+        assert!(notification_content(&event(Classification::OrdinaryRenewal)).unwrap().0.contains("Ordinary renewal"));
+        assert!(notification_content(&event(Classification::Indeterminate)).is_none());
+    }
 }
