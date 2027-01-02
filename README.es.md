@@ -6,7 +6,7 @@
 
 <p align="center"><a href="README.md">English</a> · <a href="https://github.com/fevegit/QuotaHub/releases">Descargar</a> · GPL-3.0-or-later</p>
 
-<p align="center"><img src="docs/media/widget.png" width="232" alt="Widget de QuotaHub en la barra de tareas con un 75 por ciento para Codex y un 31 por ciento para Claude"></p>
+<p align="center"><img src="docs/media/widget.png" width="232" alt="Indicadores de cuota de Codex y Claude en la vista previa nativa de la barra de tareas"></p>
 
 ## Qué hace
 

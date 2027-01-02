@@ -6,7 +6,7 @@
 
 <p align="center"><a href="README.es.md">Español</a> · <a href="https://github.com/fevegit/QuotaHub/releases">Download</a> · GPL-3.0-or-later</p>
 
-<p align="center"><img src="docs/media/widget.png" width="232" alt="QuotaHub widget in the Windows taskbar showing 75 percent for Codex and 31 percent for Claude"></p>
+<p align="center"><img src="docs/media/widget.png" width="232" alt="Codex and Claude quota indicators in the native taskbar preview"></p>
 
 ## What it does
 
