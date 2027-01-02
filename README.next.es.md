@@ -4,7 +4,7 @@
 
 <p align="center">Los límites de uso de Codex y Claude en tu barra de tareas.<br>Nativo, gratuito y de código abierto.</p>
 
-<p align="center"><a href="README.next.md">English</a> · <a href="https://github.com/fevegit/QuotaHub/releases">Descargar</a> · GPL-3.0-or-later</p>
+<p align="center"><a href="README.md">English</a> · <a href="https://github.com/fevegit/QuotaHub/releases">Descargar</a> · GPL-3.0-or-later</p>
 
 <p align="center"><img src="docs/media/widget.png" width="232" alt="Widget de QuotaHub en la barra de tareas con un 75 por ciento para Codex y un 31 por ciento para Claude"></p>
 
@@ -14,14 +14,14 @@
 - **Tarjeta al pasar el ratón.** Los dos proveedores con cuenta atrás de renovación, historial de siete días, reinicios acumulados y estado de los reinicios.
 - **Dashboard.** Resumen, historial, estadísticas y exportación a CSV.
 - **Reset Alerts.** Avisa de reinicios extraordinarios de cuota y distingue entre *anunciado*, *aplicado públicamente* y *aplicado en tu cuenta*.
-- **Notificaciones.** Avisos persistentes de Windows con un sonido por proveedor y, opcionalmente, alertas en el móvil mediante ntfy.
+- **Notificaciones.** Avisos persistentes de Windows, sonido independiente por proveedor, enrutamiento Windows/móvil por tipo de evento, deduplicación persistente por canal y avisos opcionales en el móvil mediante ntfy.
 
 <p align="center">
   <img src="docs/media/dashboard.png" width="620" alt="Dashboard con una tarjeta por proveedor e historial semanal">
   <img src="docs/media/hover.png" width="240" alt="Tarjeta emergente con los dos proveedores">
 </p>
 
-<p align="center"><sub>Capturas generadas por la propia aplicación con datos de ejemplo.</sub></p>
+<p align="center"><sub>Superficies nativas actuales de QuotaHub capturadas en el modo preview aislado con datos de ejemplo deterministas; no se muestra información personal.</sub></p>
 
 ## Instalación
 
@@ -56,23 +56,23 @@ Con clic derecho en el widget tienes **Dashboard**, **Actualizar cuotas**, **Res
 
 La detección en la cuenta es estricta a propósito. Exige una recuperación grande (hasta el 90 % o más, con al menos 35 puntos de subida) bastante antes de la renovación prevista, y además que los reinicios acumulados no hayan bajado o que exista un anuncio que coincida. Las renovaciones normales, los créditos canjeados, los cambios de cuenta y las lecturas antiguas o erróneas no se notifican como reinicios extraordinarios. Si las pruebas no bastan, no se afirma nada. La hora mostrada es la de **detección**; la hora en que se aplicó se desconoce.
 
-QuotaHub nunca canjea un crédito de reinicio. Los reinicios acumulados se muestran para Codex cuando Codex los informa; Claude no expone ese dato.
+QuotaHub nunca canjea un crédito de reinicio. Los créditos acumulados se muestran para Codex cuando Codex los informa; Claude figura como no disponible porque el proveedor no expone una fuente fiable.
 
 ### Notificaciones y avisos en el móvil
 
 Actívalos en **Settings → Reset Alerts**. Las notificaciones de Windows permanecen hasta que las descartas, según tu configuración de notificaciones y de concentración.
 
-Para el móvil necesitas tus propios topics de ntfy. El [relay](reset-service/README.md) opcional se ejecuta en un equipo Linux y entrega los anuncios públicos aunque tu PC esté apagado. Los reinicios detectados en tu cuenta solo pueden enviarse mientras QuotaHub está en marcha.
+Para el móvil necesitas tus propios topics de ntfy. Trata los nombres de topics de ntfy.sh como privados: quien los conozca puede leer y publicar mensajes. ntfy muestra el icono del proveedor junto al contenido; Android controla el icono principal de la notificación. El [relay](reset-service/README.md) opcional se ejecuta en un equipo Linux y entrega los anuncios públicos aunque tu PC esté apagado. Los reinicios detectados en tu cuenta solo pueden enviarse mientras QuotaHub está en marcha.
 
 ## Rendimiento
 
-Medido en un PC con Windows 11, sumando la aplicación y su host nativo: tres mediciones de 10 minutos en reposo con el widget acoplado.
+Comprobación final de 90 segundos en un PC con Windows 11, sumando la aplicación y el host XAML, con el hover cerrado.
 
 | Memoria residente | Memoria privada | CPU | GPU |
 |---|---|---|---|
-| 14–30 MiB | 6,9–9,6 MiB | < 0,01 % | 0 % |
+| 30,85 MiB | 8,10 MiB | < 0,01 % | 0 % observado |
 
-La memoria residente varía según Windows la recorta. Un solo equipo y una sola configuración: es una referencia, no una garantía. No se instala ningún servicio de Windows adicional.
+Frente a los 29,03 MiB de working set y 6,50 MiB de memoria privada aprobados anteriormente, esta comprobación breve subió 1,82 MiB y 1,60 MiB respectivamente. La CPU y la GPU 3D quedaron por debajo del umbral de medida. Windows puede recortar las páginas residentes; los resultados varían según equipo y sesión. No se instala ningún servicio de Windows adicional.
 
 ## Privacidad
 
@@ -83,7 +83,7 @@ La memoria residente varía según Windows la recorta. Un solo equipo y una sola
 
 ## Compilación
 
-Consulta [Building](docs/BUILDING.md) y [Architecture](docs/ARCHITECTURE.md). Los informes de errores y las pull requests son bienvenidos; ver [Contributing](CONTRIBUTING.md) y [Security](SECURITY.md).
+QuotaHub está hecha en Rust nativo, con interfaz Win32 y host C++/XAML opcional para la barra de tareas; no depende de Electron ni WebView. Consulta [Building](docs/BUILDING.md) y [Architecture](docs/ARCHITECTURE.md). Los informes de errores y las pull requests son bienvenidos; ver [Contributing](CONTRIBUTING.md) y [Security](SECURITY.md).
 
 ## Créditos y licencia
 

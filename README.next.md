@@ -4,7 +4,7 @@
 
 <p align="center">Codex and Claude usage limits in your Windows taskbar.<br>Native, free and open source.</p>
 
-<p align="center"><a href="README.next.es.md">Español</a> · <a href="https://github.com/fevegit/QuotaHub/releases">Download</a> · GPL-3.0-or-later</p>
+<p align="center"><a href="README.es.md">Español</a> · <a href="https://github.com/fevegit/QuotaHub/releases">Download</a> · GPL-3.0-or-later</p>
 
 <p align="center"><img src="docs/media/widget.png" width="232" alt="QuotaHub widget in the Windows taskbar showing 75 percent for Codex and 31 percent for Claude"></p>
 
@@ -14,14 +14,14 @@
 - **Hover card.** Both providers with reset countdowns, seven-day history, banked resets and reset status.
 - **Dashboard.** Overview, history, statistics and CSV export.
 - **Reset Alerts.** Tells you about extraordinary quota resets, and keeps *announced*, *applied publicly* and *applied in your account* apart.
-- **Notifications.** Persistent Windows notifications with a sound per provider, and optional phone alerts through ntfy.
+- **Notifications.** Persistent Windows notifications, separate sounds per provider, independent Windows/mobile routing by event type, persistent per-channel deduplication, and optional phone alerts through ntfy.
 
 <p align="center">
   <img src="docs/media/dashboard.png" width="620" alt="Dashboard with one card per provider and weekly history">
   <img src="docs/media/hover.png" width="240" alt="Hover card with both providers">
 </p>
 
-<p align="center"><sub>Screenshots are rendered by the application itself with sample data.</sub></p>
+<p align="center"><sub>Current native QuotaHub surfaces captured in isolated preview mode with deterministic sample data; no personal account information is shown.</sub></p>
 
 ## Install
 
@@ -56,23 +56,23 @@ Right-click the widget for **Dashboard**, **Refresh quotas**, **Reset Alerts**, 
 
 Account detection is deliberately strict. It requires a large recovery (to 90 % or more, up by at least 35 points) well before the scheduled renewal, plus unchanged banked resets or a matching announcement. Scheduled renewals, redeemed reset credits, account changes and stale or failed readings are not reported as extraordinary resets. When the evidence is not enough, nothing is claimed. The time shown is when QuotaHub **detected** the change; the time it was applied is unknown.
 
-QuotaHub never redeems a reset credit. Banked resets are shown for Codex when Codex reports them; Claude does not expose that figure.
+QuotaHub never redeems a reset credit. Banked resets are shown for Codex when Codex reports them; Claude credit data is unavailable because the provider does not expose a reliable source.
 
 ### Notifications and phone alerts
 
 Enable them under **Settings → Reset Alerts**. Windows notifications stay until dismissed, subject to your Focus and notification settings.
 
-For phone alerts you need your own ntfy topics. The optional [relay](reset-service/README.md) runs on a Linux host and delivers public announcements even when your PC is off. Resets detected in your account can only be sent while QuotaHub is running.
+For phone alerts you need your own ntfy topics. Treat ntfy.sh topic names as private: anyone who knows one can read and publish messages. ntfy shows the provider icon beside the notification content; Android controls the primary notification icon. The optional [relay](reset-service/README.md) runs on a Linux host and delivers public announcements even when your PC is off. Resets detected in your account can only be sent while QuotaHub is running.
 
 ## Performance
 
-Measured on one Windows 11 PC, app and native host together: three 10-minute idle runs with the widget attached.
+Final 90-second idle check on one Windows 11 PC, app and native host together, with the XAML host running and no hover open.
 
 | Working set | Private memory | CPU | GPU |
 |---|---|---|---|
-| 14–30 MiB | 6.9–9.6 MiB | < 0.01 % | 0 % |
+| 30.85 MiB | 8.10 MiB | < 0.01 % | 0 % observed |
 
-The working set varies as Windows trims memory. One machine, one configuration: a reference, not a guarantee. No extra Windows service is installed.
+Compared with the previously approved 29.03 MiB working set and 6.50 MiB private memory, this short check was 1.82 MiB and 1.60 MiB higher respectively. CPU and 3D GPU activity remained below the measurement threshold. Windows can trim working-set pages; results vary by machine and session. No extra Windows service is installed.
 
 ## Privacy
 
@@ -83,7 +83,7 @@ The working set varies as Windows trims memory. One machine, one configuration: 
 
 ## Build
 
-See [Building](docs/BUILDING.md) and [Architecture](docs/ARCHITECTURE.md). Bug reports and pull requests are welcome; see [Contributing](CONTRIBUTING.md) and [Security](SECURITY.md).
+QuotaHub is native Rust with Win32 UI and an optional C++/XAML taskbar host; it has no Electron or WebView dependency. See [Building](docs/BUILDING.md) and [Architecture](docs/ARCHITECTURE.md). Bug reports and pull requests are welcome; see [Contributing](CONTRIBUTING.md) and [Security](SECURITY.md).
 
 ## Credits and license
 

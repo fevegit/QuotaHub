@@ -1,10 +1,10 @@
 ; Windows x64 package. Native preview builds include the adapter and tray fallback.
 [Setup]
 AppId=QuotaHub.Community.Preview
-AppName=QuotaHub Native Preview
+AppName=QuotaHub
 AppVersion=0.45.0
 DefaultDirName={localappdata}\Programs\QuotaHub Native Preview
-DefaultGroupName=QuotaHub Native Preview
+DefaultGroupName=QuotaHub
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64os
@@ -33,11 +33,11 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
 Source: "QuotaHub\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\QuotaHub Native Preview"; Filename: "{app}\QuotaHub.exe"; WorkingDir: "{app}"
+Name: "{group}\QuotaHub"; Filename: "{app}\QuotaHub.exe"; WorkingDir: "{app}"
 Name: "{userdesktop}\QuotaHub Native Preview"; Filename: "{app}\QuotaHub.exe"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\QuotaHub.exe"; Description: "{cm:LaunchProgram,QuotaHub Native Preview}"; Flags: nowait postinstall skipifsilent unchecked
+Filename: "{app}\QuotaHub.exe"; Description: "{cm:LaunchProgram,QuotaHub}"; Flags: nowait postinstall skipifsilent unchecked
 
 [Code]
 // Only remove the shortcut owned by this installation; preserve development

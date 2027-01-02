@@ -465,14 +465,21 @@ pub fn content(f:&mut CardFonts,s:f32,light:bool,i:usize,wnd:Option<&Window>,cou
  Rc::new(CardContent{sig:0,key:i.to_string(),w,h,px:cv.px,half:Default::default()})
 }
 pub(crate) fn upcoming(e:&quotahub::reset_alerts::Entry,now:i64)->bool {
- !e.is_test() && e.message.to_lowercase().contains("announced") &&
-    e.announced_at().is_none_or(|t|t>now)
+ if e.is_test()||e.is_ordinary_renewal()||!e.is_announcement(){return false;}
+ if let Some(at)=e.announced_at(){return at>now;}
+ observed_today(e,now)
+}
+fn observed_today(e:&quotahub::reset_alerts::Entry,now:i64)->bool{
+ if e.observed<=0||e.observed>now{return false;}
+ let Some(observed)=chrono::DateTime::from_timestamp(e.observed,0)else{return false;};
+ let Some(current)=chrono::DateTime::from_timestamp(now,0)else{return false;};
+ observed.with_timezone(&chrono::Local).date_naive()==current.with_timezone(&chrono::Local).date_naive()
 }
 fn hover_snapshot<'a>(providers:&'a [Option<quotahub::model::Snapshot>;2],i:usize,now:i64,max_age:i64)->Option<&'a quotahub::model::Snapshot>{
  providers[i].as_ref().filter(|p|now.saturating_sub(p.fetched_at_unix)<=max_age)
 }
 fn hover_reset<'a>(entries:&'a [quotahub::reset_alerts::Entry],i:usize,now:i64)->Option<&'a quotahub::reset_alerts::Entry>{
- entries.iter().rev().find(|e|e.provider==i&&!e.is_test()&&!e.is_ordinary_renewal()&&(upcoming(e,now)||e.is_account_confirmation()||e.is_public_application()))
+ entries.iter().rev().find(|e|e.provider==i&&!e.is_test()&&!e.is_ordinary_renewal()&&(upcoming(e,now)||((e.is_account_confirmation()||e.is_public_application())&&observed_today(e,now))))
 }
 pub(crate) fn reset_context(e:&quotahub::reset_alerts::Entry)->&'static str{
  if e.is_account_confirmation(){"Confirmed in account"}else if e.is_public_application(){"Applied publicly"}else if e.is_announcement(){"Public announcement"}else{"Reset update"}
@@ -562,13 +569,27 @@ impl Compositor {
 
 #[cfg(test)] mod upcoming_tests {
  use super::*;
- #[test] fn only_future_or_undated_announcements_are_highlighted(){
-  let mut e=quotahub::reset_alerts::Entry{provider:0,message:"announced: reset pending".into(),observed:0};
-  assert!(upcoming(&e,0));
+ #[test] fn only_pending_or_current_day_reset_events_are_highlighted(){
+  let now=chrono::Local::now().timestamp();
+  let today=now-60;
+  let yesterday=now-48*3600;
+  let mut e=quotahub::reset_alerts::Entry{provider:0,message:"announced: reset pending".into(),observed:today};
+  assert!(upcoming(&e,now));
   e.message="announced: PRUEBA de entrega".into();assert!(!upcoming(&e,0));
   e.message="applied: reset".into();assert!(!upcoming(&e,0));
+  e.message="announced: reset pending".into();e.observed=yesterday;assert!(!upcoming(&e,now));
   e.message="announced: 2030-01-01T12:00:00Z".into();
   let at=e.announced_at().unwrap();assert!(upcoming(&e,at-1));assert!(!upcoming(&e,at));
+ }
+ #[test] fn old_account_confirmations_and_public_applications_stay_in_history_only(){
+  let now=chrono::Local::now().timestamp();
+  let entries=vec![
+   quotahub::reset_alerts::Entry{provider:1,message:"Extraordinary reset applied · Confirmed in account".into(),observed:now-48*3600},
+   quotahub::reset_alerts::Entry{provider:1,message:"Reset applied publicly".into(),observed:now-48*3600},
+  ];
+  assert!(hover_reset(&entries,1,now).is_none());
+  let mut current=entries[0].clone();current.observed=now-60;
+  assert!(hover_reset(&[current],1,now).is_some());
  }
 }
 #[cfg(test)] mod logo_mask_tests {
