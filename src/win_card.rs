@@ -491,7 +491,7 @@ pub fn unified_height(providers:&[Option<quotahub::model::Snapshot>;2],points:&[
   let reset=view.as_ref().and_then(|v|hover_reset(&v.entries,i,now)).is_some();
   let history=settings.hover_graphs&&!quotahub::chart::steps(&points[i],1,now-HISTORY_SPAN,now).is_empty();
   if !(snap.is_some()||reset){continue;}
-  if sections>0{height+=13.;}sections+=1;
+  if sections>0{height+=17.;}sections+=1;
   height+=23.;
   if windows { for w in [snap.and_then(|p|p.five_hour.as_ref()),snap.and_then(|p|p.weekly.as_ref())].into_iter().flatten(){height+=if w.reset_at_unix.is_some(){UNIFIED_RESET_ROW_HEIGHT}else{33.};} }
   if credits{height+=18.;}
@@ -512,7 +512,7 @@ pub fn unified(f:&mut CardFonts,s:f32,light:bool,providers:&[Option<quotahub::mo
   let snap=hover_snapshot(providers,i,now,max_age);
   let reset=view.as_ref().and_then(|v|hover_reset(&v.entries,i,now));
   if snap.is_none()&&reset.is_none(){continue;}
-  if shown>0{y+=px(6.);cv.line(pad,y,w-pad,y,px(1.),t.hover_stroke);y+=px(6.);}shown+=1;
+  if shown>0{y+=px(6.);cv.line(pad,y,w-pad,y,px(1.),t.hover_stroke);y+=px(10.);}shown+=1;
   let name=if i==0{"Codex"}else{"Claude"};
   cv.draw(&logo_mask(i,px(16.)),pad,y,fg,255);
   cv.draw(&mask(name,f.name,light),pad+px(26.),y,fg,255);y+=px(23.);
