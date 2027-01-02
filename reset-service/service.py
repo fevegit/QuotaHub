@@ -16,10 +16,7 @@ import sysnote
 
 def mobile_message(provider, kind, title, url, timezone_name=None):
     brand = 'Codex' if provider == 'openai' else 'Claude'
-    state = ('Aplicado públicamente' if 'applied' in kind else
-             'Horario público modificado' if 'changed' in kind else
-             'Anuncio de fuente secundaria' if 'reported' in kind or 'lead' in kind else
-             'Anuncio público')
+    state = 'Reset applied' if kind == 'applied' else 'Possible reset'
     _, times = revision_key(provider, url, kind, title, '')
     detail = 'Fecha pendiente de confirmación'
     if times:

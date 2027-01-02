@@ -113,20 +113,18 @@ pub fn event_message(event:&Event)->String {
 /// Short native and mobile copy for reset changes whose classification is supported by account
 /// readings. Public-feed announcements and applications use their own notification copy.
 pub fn notification_content(event:&Event)->Option<(String,String)> {
-    let state=match event.classification {
-        Classification::ExtraordinaryApplied=>"Extraordinary reset applied",
-        Classification::ManualReset=>"Banked reset used",
-        Classification::BankedResetAccumulated=>"Banked reset credit available",
-        Classification::OrdinaryRenewal=>"Ordinary renewal",
+    let kind=match event.classification {
+        Classification::ExtraordinaryApplied=>crate::notification::EventKind::ExtraordinaryApplied,
+        Classification::ManualReset|Classification::BankedResetAccumulated=>crate::notification::EventKind::BankedReset,
+        Classification::OrdinaryRenewal=>if event.changes.iter().any(|change|change.index==0){crate::notification::EventKind::OrdinaryFiveHour}else{crate::notification::EventKind::OrdinaryWeekly},
         _=>return None,
     };
-    let provider=if event.provider==0{"Codex"}else{"Claude"};
     let changes=if event.changes.is_empty(){crate::i18n::tr("A banked reset credit was added.").to_string()}else{event.changes.iter().map(|c|format!("{} {}% → {}%",crate::i18n::tr(if c.index==0{"5-hour limit"}else{"Weekly limit"}),c.before,c.after)).collect::<Vec<_>>().join(" · ")};
     let detected=crate::reset_alerts::local_datetime(event.detected_at).unwrap_or_else(||"Unknown".into());
     let mut status=crate::i18n::tr("Confirmed in account").to_string();
     if event.public_correlated {status.push_str(&format!(" · {}",crate::i18n::tr("Correlated with public announcement")));}
     let timing=format!("{} {detected} · {}",crate::i18n::tr("Detected"),crate::i18n::tr("Application time: unknown."));
-    Some((format!("{provider} · {}",crate::i18n::tr(state)),format!("{changes}\n{status} · {timing}")))
+    Some((crate::notification::title(event.provider,kind),format!("{changes}\n{status} · {timing}")))
 }
 
 pub fn public_application_already_notified(entries:&[Entry],provider:usize,detected_at:i64)->bool {
@@ -158,10 +156,10 @@ pub fn public_application_already_notified(entries:&[Entry],provider:usize,detec
     fn event(classification:Classification)->Event {Event{id:"e".into(),provider:0,classification,changes:vec![WindowChange{index:1,before:8,after:100,classification}],detected_at:1_798_894_320,public_correlated:true}}
     #[test] fn account_notifications_distinguish_reset_kinds_and_confirm_source(){
         let extraordinary=notification_content(&event(Classification::ExtraordinaryApplied)).unwrap();
-        assert!(extraordinary.0.contains("Extraordinary reset applied"));assert!(extraordinary.1.contains("Confirmed in account"));assert!(extraordinary.1.contains("Application time: unknown."));assert!(extraordinary.1.contains("Correlated with public announcement"));
-        assert!(notification_content(&event(Classification::ManualReset)).unwrap().0.contains("Banked reset used"));
-        assert!(notification_content(&event(Classification::BankedResetAccumulated)).unwrap().0.contains("Banked reset credit available"));
-        assert!(notification_content(&event(Classification::OrdinaryRenewal)).unwrap().0.contains("Ordinary renewal"));
+        assert_eq!(extraordinary.0,"Codex · Reset applied");assert!(extraordinary.1.contains("Confirmed in account"));assert!(extraordinary.1.contains("Application time: unknown."));assert!(extraordinary.1.contains("Correlated with public announcement"));
+        assert_eq!(notification_content(&event(Classification::ManualReset)).unwrap().0,"Codex · Bonus reset");
+        assert_eq!(notification_content(&event(Classification::BankedResetAccumulated)).unwrap().0,"Codex · Bonus reset");
+        assert_eq!(notification_content(&event(Classification::OrdinaryRenewal)).unwrap().0,"Codex · Weekly renewed");
         assert!(notification_content(&event(Classification::Indeterminate)).is_none());
     }
 }

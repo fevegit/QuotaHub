@@ -22,6 +22,34 @@ impl DeliveryPreferences {
     pub fn toggle(&mut self,cmd:u32)->bool { if !(600..614).contains(&cmd){return false;}let event=match (cmd-600)/2 {0=>EventKind::OrdinaryFiveHour,1=>EventKind::OrdinaryWeekly,2=>EventKind::LowQuota,3=>EventKind::ExtraordinaryPossible,4=>EventKind::ExtraordinaryConfirmed,5=>EventKind::ExtraordinaryApplied,6=>EventKind::BankedReset,_=>return false};let channel=if (cmd-600)%2==0{Channel::Windows}else{Channel::Mobile};let next=!self.allows(event,channel);self.set(event,channel,next);true }
 }
 
+/// Compact provider-aware title shared by Windows and ntfy notifications.
+pub fn title(provider:usize,event:EventKind)->String {
+    let brand=if provider==0{"Codex"}else{"Claude"};
+    let state=match event {
+        EventKind::OrdinaryFiveHour=>"Renewed",
+        EventKind::OrdinaryWeekly=>"Weekly renewed",
+        EventKind::LowQuota=>"Low quota",
+        EventKind::ExtraordinaryPossible=>"Possible reset",
+        EventKind::ExtraordinaryConfirmed=>"Reset confirmed",
+        EventKind::ExtraordinaryApplied=>"Reset applied",
+        EventKind::BankedReset=>"Bonus reset",
+    };
+    format!("{brand} · {state}")
+}
+
+/// Local wall-clock label paired with the countdown in quota hovers.
+pub fn renewal_time_local(reset_at:i64,now:i64)->Option<String> {
+    let target=chrono::DateTime::from_timestamp(reset_at,0)?.with_timezone(&chrono::Local);
+    let current=chrono::DateTime::from_timestamp(now,0)?.with_timezone(&chrono::Local);
+    if target.date_naive()==current.date_naive() {
+        Some(format!("{}, {}",crate::i18n::tr("Today"),target.format("%H:%M")))
+    } else if crate::i18n::current()==crate::i18n::Language::Spanish {
+        Some(target.format("%d/%m, %H:%M").to_string())
+    } else {
+        Some(target.format("%d %b, %H:%M").to_string())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -80,5 +108,26 @@ mod tests {
             assert!(restarted.notifications.allows(event, Channel::Windows));
             assert!(restarted.notifications.allows(event, Channel::Mobile));
         }
+    }
+
+    #[test]
+    fn compact_titles_follow_provider_and_quota_event_kind() {
+        assert_eq!(title(0,EventKind::OrdinaryFiveHour),"Codex · Renewed");
+        assert_eq!(title(1,EventKind::OrdinaryWeekly),"Claude · Weekly renewed");
+        assert_eq!(title(0,EventKind::ExtraordinaryPossible),"Codex · Possible reset");
+        assert_eq!(title(0,EventKind::ExtraordinaryConfirmed),"Codex · Reset confirmed");
+        assert_eq!(title(0,EventKind::ExtraordinaryApplied),"Codex · Reset applied");
+        assert_eq!(title(1,EventKind::BankedReset),"Claude · Bonus reset");
+    }
+
+    #[test]
+    fn renewal_datetime_uses_today_or_day_month_and_local_time() {
+        use chrono::TimeZone;
+        crate::i18n::set(crate::i18n::Language::English);
+        let current=chrono::Local.with_ymd_and_hms(2027,1,2,9,0,0).single().unwrap();
+        let same_day=chrono::Local.with_ymd_and_hms(2027,1,2,18,42,0).single().unwrap();
+        let future_day=chrono::Local.with_ymd_and_hms(2027,1,3,7,5,0).single().unwrap();
+        assert_eq!(renewal_time_local(same_day.timestamp(),current.timestamp()).as_deref(),Some("Today, 18:42"));
+        assert_eq!(renewal_time_local(future_day.timestamp(),current.timestamp()).as_deref(),Some("03 Jan, 07:05"));
     }
 }

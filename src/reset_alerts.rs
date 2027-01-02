@@ -29,7 +29,13 @@ pub fn valid_topic(s:&str)->bool {
 pub struct Message { pub id:String, pub event:String, pub title:Option<String>, pub message:Option<String> }
 impl Default for Message { fn default()->Self { Self{id:String::new(),event:String::new(),title:None,message:None} } }
 impl Message {
-    pub fn is_local_account_event(&self)->bool { let s=self.title.as_deref().unwrap_or("").to_lowercase();s.contains("extraordinary reset applied")||s.contains("reset extraordinario aplicado")||s.contains("reinicio extraordinario aplicado") }
+    pub fn is_local_account_event(&self)->bool {
+        let title=self.title.as_deref().unwrap_or("").to_lowercase();
+        let body=self.message.as_deref().unwrap_or("").to_lowercase();
+        let local_title=title.contains("extraordinary reset applied")||title.contains("reset extraordinario aplicado")||title.contains("reinicio extraordinario aplicado");
+        let account_source=body.contains("confirmed in account")||body.contains("detected directly in your account")||body.contains("confirmado en tu cuenta")||body.contains("detectado directamente en tu cuenta");
+        local_title&&account_source
+    }
     pub fn is_public_applied(&self)->bool { let s=self.title.as_deref().unwrap_or("").to_lowercase();s.contains("reset aplicado")||s.contains("reset applied")||s.contains("applied publicly")||s.contains("aplicado públicamente")||s.contains("has been reset")||s.contains("have been reset")||s.contains("were reset") }
     pub fn is_announcement(&self)->bool {let s=format!("{} {}",self.title.as_deref().unwrap_or(""),self.message.as_deref().unwrap_or("")).to_lowercase();s.contains("announced")||s.contains("announcement")||s.contains("scheduled")||s.contains("anunciado")||s.contains("programado")||s.contains("will reset")||s.contains("will be reset")||s.contains("possible extraordinary reset")||s.contains("extraordinary reset possible")||s.contains("posible reset extraordinario")||s.contains("posible reinicio extraordinario")}
     /// Local QuotaHub renewal notifications are published to ntfy for the phone and then
@@ -120,6 +126,14 @@ impl Seen {
         assert_eq!(public.notification_kind(),Some(crate::notification::EventKind::ExtraordinaryApplied));
     }
 
+    #[test] fn public_application_is_not_mistaken_for_a_local_account_echo() {
+        let public=Message{title:Some("Codex - Extraordinary reset applied [TEST]".into()),message:Some("Applied publicly".into()),..Default::default()};
+        let local=Message{title:Some("Codex - Extraordinary reset applied".into()),message:Some("Weekly limit: 8% → 100% · Confirmed in account".into()),..Default::default()};
+        assert!(!public.is_local_account_event());
+        assert!(local.is_local_account_event());
+        assert_eq!(public.notification_kind(),Some(crate::notification::EventKind::ExtraordinaryApplied));
+    }
+
     #[test] fn ordinary_renewal_never_classifies_as_extraordinary() {
         let weekly=Message{title:Some("Codex - Ordinary renewal".into()),message:Some("Weekly limit".into()),..Default::default()};
         let five_hour=Message{title:Some("Claude - Ordinary renewal".into()),message:Some("5-hour limit".into()),..Default::default()};
@@ -199,6 +213,7 @@ pub fn local_datetime(timestamp:i64)->Option<String> {
     chrono::DateTime::from_timestamp(timestamp,0).map(|d|d.with_timezone(&chrono::Local).format("%d/%m/%Y · %H:%M").to_string())
 }
 impl Entry {
+    pub fn is_ordinary_renewal(&self)->bool {let s=self.message.to_lowercase();s.contains("ordinary renewal")||s.contains("renovación ordinaria")}
     pub fn is_local_account_event(&self)->bool {let s=self.message.to_lowercase();s.contains("extraordinary reset applied")||s.contains("reinicio extraordinario aplicado")||s.contains("reset extraordinario aplicado")}
     pub fn is_account_confirmation(&self)->bool {let s=self.message.to_lowercase();self.is_local_account_event()||s.contains("detected directly in your account")||s.contains("confirmed in account")||s.contains("confirmado en tu cuenta")||s.contains("detectado directamente en tu cuenta")}
     pub fn is_public_application(&self)->bool {let s=self.message.to_lowercase();!self.is_account_confirmation()&&(s.contains("reset aplicado")||s.contains("reset applied")||s.contains("reset confirmado")||s.contains("reset confirmed")||s.contains("aplicado públicamente")||s.contains("applied publicly")||s.contains("has been reset")||s.contains("have been reset")||s.contains("were reset"))}
@@ -323,7 +338,7 @@ pub fn history_page(delta:i32) {
 #[cfg(test)] mod relay_title_tests {
  use super::*;
  #[test] fn title_preserves_public_state_and_local_account_marker(){
-  let local=Message{title:Some("Codex — Reinicio extraordinario aplicado".into()),..Default::default()};
+  let local=Message{title:Some("Codex — Reinicio extraordinario aplicado".into()),message:Some("Detectado directamente en tu cuenta".into()),..Default::default()};
   assert!(local.is_local_account_event());
   let public=Message{title:Some("Codex · Reset aplicado".into()),..Default::default()};
   assert!(public.is_public_applied());

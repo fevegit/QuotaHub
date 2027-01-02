@@ -4,7 +4,7 @@
 use std::{ffi::c_void,rc::Rc};
 use windows::Win32::{Foundation::{COLORREF,HWND,POINT,SIZE},Graphics::Gdi::*,UI::WindowsAndMessaging::*};
 use crate::{ui::{split,rgb},gui::{self,Theme},cardfx::{CardContent,CardBg,Layer,BlurScratch,compose_card}};
-use quotahub::{history::Point,model::Window,i18n::{current,tr,Language}};
+use quotahub::{history::Point,model::Window,i18n::tr};
 pub const WIDTH:f32=quotahub::motion::CARD_WIDTH;
 pub const HEIGHT:f32=quotahub::motion::CARD_HEIGHT;
 /// Premultiplied BGRA canvas.
@@ -437,7 +437,8 @@ pub fn content(f:&mut CardFonts,s:f32,light:bool,i:usize,wnd:Option<&Window>,cou
  cv.draw(&mask(tr(countdown),f.small,light),pad,y,if wnd.is_some(){fg}else{dim},255);y+=px(22.);
  cv.fill_rrect(pad,y,x1,y+px(6.),px(3.),track,255);
  if let Some(v)=wnd.filter(|v|v.remaining_percent>0){let fill=(x1-pad)*v.remaining_percent/100;cv.fill_rrect(pad,y,pad+fill.max(px(6.)).min(x1-pad),y+px(6.),px(3.),color,255);}
- y+=px(18.);let reset=wnd.and_then(|v|v.reset_at_unix).map(|t|local(t,if current()==Language::English {"%d %b, %H:%M:%S"}else{"%d/%m, %H:%M:%S"})).unwrap_or_else(||"Reset time unavailable".into());cv.draw(&mask(tr(&reset),f.small,light),pad,y,dim,255);y+=px(30.);
+ if let Some(at)=wnd.and_then(|v|v.reset_at_unix).and_then(|at|quotahub::notification::renewal_time_local(at,chrono::Utc::now().timestamp())){let date=mask(&at,f.small,light);cv.draw(&date,x1-date.w,y-px(22.),dim,255);}
+ y+=px(18.);
  if !graphs{return Rc::new(CardContent{sig:0,key:i.to_string(),w,h,px:cv.px,half:Default::default()});}
  let title_y=y;y+=px(22.);
  let top=y;let bottom=top+px(80.);let end=chrono::Utc::now().timestamp();let span=if i==0{18000}else{86400};let start=end-span;
@@ -471,7 +472,7 @@ fn hover_snapshot<'a>(providers:&'a [Option<quotahub::model::Snapshot>;2],i:usiz
  providers[i].as_ref().filter(|p|now.saturating_sub(p.fetched_at_unix)<=max_age)
 }
 fn hover_reset<'a>(entries:&'a [quotahub::reset_alerts::Entry],i:usize,now:i64)->Option<&'a quotahub::reset_alerts::Entry>{
- entries.iter().rev().find(|e|e.provider==i&&!e.is_test()&&(upcoming(e,now)||e.is_account_confirmation()||e.is_public_application()))
+ entries.iter().rev().find(|e|e.provider==i&&!e.is_test()&&!e.is_ordinary_renewal()&&(upcoming(e,now)||e.is_account_confirmation()||e.is_public_application()))
 }
 pub(crate) fn reset_context(e:&quotahub::reset_alerts::Entry)->&'static str{
  if e.is_account_confirmation(){"Confirmed in account"}else if e.is_public_application(){"Applied publicly"}else if e.is_announcement(){"Public announcement"}else{"Reset update"}
@@ -522,7 +523,9 @@ pub fn unified(f:&mut CardFonts,s:f32,light:bool,providers:&[Option<quotahub::mo
     let bar_y=y+px(23.);cv.fill_rrect(pad,bar_y,w-pad,bar_y+px(6.),px(3.),t.hover_track,255);
     if window.remaining_percent>0{cv.fill_rrect(pad,bar_y,pad+((w-2*pad)*window.remaining_percent/100).max(px(6.)),bar_y+px(6.),px(3.),level_color(window.remaining_percent,light,threshold),255);}
     if let Some(t)=window.reset_at_unix{let mins=(t-now).max(0).saturating_add(59)/60;let text=if t<=now{"Reset due".to_owned()}else if mins>=1440{format!("{} {}d {}h",tr("Resets in"),mins/1440,mins%1440/60)}else{format!("{} {}h {}m",tr("Resets in"),mins/60,mins%60)};
-      cv.draw(&mask(&text,f.small,light),pad,bar_y+px(UNIFIED_RESET_TEXT_OFFSET),dim,255);y+=px(UNIFIED_RESET_ROW_HEIGHT);
+      let baseline=bar_y+px(UNIFIED_RESET_TEXT_OFFSET);cv.draw(&mask(&text,f.small,light),pad,baseline,dim,255);
+      if let Some(date_text)=quotahub::notification::renewal_time_local(t,now){let date=mask(&date_text,f.small,light);cv.draw(&date,w-pad-date.w,baseline,dim,255);}
+      y+=px(UNIFIED_RESET_ROW_HEIGHT);
     }else{y+=px(33.);}
   }}
   if let Some(credits)=snap.and_then(|p|p.available_reset_credits){let label=mask(tr("Banked resets"),f.small,light);cv.draw(&label,pad,y,dim,255);let value=mask(&credits.to_string(),f.name,light);cv.draw(&value,w-pad-value.w,y,fg,255);y+=px(18.);}
