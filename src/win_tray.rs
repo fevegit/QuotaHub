@@ -260,7 +260,7 @@ impl App {
                 Ok(s) => {
                     let same = s.scope.is_some() && self.scope == s.scope;
                     if !same { self.history=if self.settings.keep_history {s.scope.as_deref().map(|scope|quotahub::history::History::load(scope,s.fetched_at_unix)).unwrap_or_default()}else{Default::default()};self.scope=s.scope.clone(); }
-                    if same { if let Some(old)=self.snapshot.as_ref() {let notices=alerts::compare(old,&s,self.settings);self.notify(hwnd,&notices);} }
+                    if same { if let Some(old)=self.snapshot.as_ref() {let notices=alerts::compare(old,&s,self.settings);self.notify(hwnd,&notices,&s);} }
                     self.record_local_resets(hwnd,self.settings.provider.index(),&s);
                     self.history.record_with_cadence(&s,self.sample_cadence);
                     self.sample_cadence=self.poll_interval;
@@ -387,12 +387,15 @@ impl App {
             self.update_panel();
             for (provider, batch) in result {
                 for message in self.reset_seen.accept(provider,batch) {
+                    if message.is_local_delivery_echo(){continue;}
+                    let Some(kind)=message.notification_kind() else {continue;};
                     let local_already_notified=message.is_public_applied() && quotahub::reset_alerts::view().entries.iter().any(|e|e.provider==provider&&e.observed>0&&e.observed.saturating_add(6*3600)>=chrono::Utc::now().timestamp()&&e.is_local_account_event());
-                    if self.reset_config.enabled && !self.reset_config.disabled[provider] && !message.is_local_account_event() && !local_already_notified {
+                    let event_key=format!("relay:{provider}:{}",message.id);
+                    if self.reset_config.enabled && !self.reset_config.disabled[provider] && !message.is_local_account_event() && !local_already_notified && self.settings.notifications.allows(kind,quotahub::notification::Channel::Windows) && self.reset_seen.claim_delivery(&event_key,quotahub::reset_alerts::DeliveryChannel::Windows) && self.reset_seen.save().is_ok() {
                         self.reset_balloon(hwnd,provider,message.message.as_deref().unwrap_or("Reset announcement"));
                     }
                 }
-                self.reset_seen.save();
+                let _=self.reset_seen.save();
             }
         }
         if self.reset_config.reminders {
@@ -467,44 +470,51 @@ impl App {
             if quotahub::reset_alerts::record_local(entry).is_err(){self.history_error=true;}
             let public_already_notified=event.classification==quotahub::local_reset::Classification::ExtraordinaryApplied &&
                 quotahub::local_reset::public_application_already_notified(&public,provider,event.detected_at);
-            let account_reset=matches!(event.classification,quotahub::local_reset::Classification::ExtraordinaryApplied|quotahub::local_reset::Classification::ManualReset);
-            if account_reset && !(event.classification==quotahub::local_reset::Classification::ExtraordinaryApplied&&public_already_notified) && self.reset_config.enabled && !self.reset_config.disabled[provider] {
-                self.reset_balloon(hwnd,provider,&message);
-                if let Some(topic)=self.reset_config.topics[provider].as_deref().filter(|s|quotahub::reset_alerts::valid_topic(s)) {
-                    let topic=topic.to_owned();
-                    let state=if event.classification==quotahub::local_reset::Classification::ManualReset{"Banked reset used"}else{"Extraordinary reset applied"};
-                    let title=format!("{} - {state}",if provider==0{"Codex"}else{"Claude"});
-                    if let Some((_,body))=quotahub::local_reset::notification_content(&event){
-                        std::thread::spawn(move||{if let Err(error)=quotahub::update::publish_reset_ntfy(&topic,&title,&body,provider){eprintln!("Mobile reset notification failed: {error}");}});
-                    }
+            let kind=match event.classification {
+                quotahub::local_reset::Classification::ExtraordinaryApplied=>Some(quotahub::notification::EventKind::ExtraordinaryApplied),
+                quotahub::local_reset::Classification::ManualReset|quotahub::local_reset::Classification::BankedResetAccumulated=>Some(quotahub::notification::EventKind::BankedReset),
+                _=>None,
+            };
+            if let Some(kind)=kind {
+                let suppress=event.classification==quotahub::local_reset::Classification::ExtraordinaryApplied&&public_already_notified;
+                let windows=self.settings.notifications.allows(kind,quotahub::notification::Channel::Windows)&&!suppress&&self.reset_seen.claim_delivery(&event.id,quotahub::reset_alerts::DeliveryChannel::Windows);
+                let mobile=self.settings.notifications.allows(kind,quotahub::notification::Channel::Mobile)&&!suppress&&self.reset_config.enabled&&!self.reset_config.disabled[provider]&&self.reset_config.topics[provider].as_deref().is_some_and(quotahub::reset_alerts::valid_topic)&&self.reset_seen.claim_delivery(&event.id,quotahub::reset_alerts::DeliveryChannel::Mobile);
+                if (windows||mobile)&&self.reset_seen.save().is_err(){self.history_error=true;}else{
+                    if windows{self.reset_balloon(hwnd,provider,&message);}
+                    if mobile {if let (Some(topic),Some((_,body)))=(self.reset_config.topics[provider].as_deref(),quotahub::local_reset::notification_content(&event)){let topic=topic.to_owned();let title=format!("{} - {}",if provider==0{"Codex"}else{"Claude"},if event.classification==quotahub::local_reset::Classification::ManualReset{"Banked reset used"}else if event.classification==quotahub::local_reset::Classification::BankedResetAccumulated{"Banked reset credit available"}else{"Extraordinary reset applied"});std::thread::spawn(move||{if let Err(error)=quotahub::update::publish_reset_ntfy(&topic,&title,&body,provider){eprintln!("Mobile reset notification failed: {error}");}});}}
                 }
             }
         }
         if self.local_resets.save().is_err(){self.history_error=true;}
     }
     fn end_notify(&mut self,hwnd:HWND){unsafe{let _=KillTimer(Some(hwnd),NOTIFY_TIMER);let _=Shell_NotifyIconW(NIM_DELETE,&data(hwnd,NOTIFY_UID));if let Some(icon)=self.notify_icon.take(){let _=DestroyIcon(icon);}}}
-    fn notify(&mut self,hwnd:HWND,notices:&[Notice]){
+    fn notify(&mut self,hwnd:HWND,notices:&[Notice],snapshot:&Snapshot){
         if notices.is_empty(){return;}
         let provider=self.settings.provider.index();let brand=self.settings.provider.name();
-        let mut warning=false;let mut renewed=false;let mut lines=Vec::new();let mut renewal_lines=Vec::new();
-        for n in notices {match *n {
-            Notice::Low(i,v)=>{warning=true;lines.push(format!("{}: {v}% {}",tr(if i==0{"5-hour limit"}else{"Weekly limit"}),tr("remaining")));},
-            Notice::Renewed(i)=>{renewed=true;let line=format!("{} · {} · {}",tr(if i==0{"5-hour limit"}else{"Weekly limit"}),tr("Ordinary renewal"),tr("Confirmed in account"));lines.push(line.clone());renewal_lines.push(line);},
-        }}
-        let state=if renewed&&!warning{tr("Ordinary renewal")}else if warning&&!renewed{tr("Low quota warning")}else{tr("Quota update")};
-        let message=format!("{brand} — {state}.\n{}",lines.join("\n"));
-        if reset_toast(provider,&message,None,None).is_ok(){
-            self.end_notify(hwnd);
-            if renewed&&self.reset_config.enabled&&!self.reset_config.disabled[provider] {
-                if let Some(topic)=self.reset_config.topics[provider].as_deref().filter(|s|quotahub::reset_alerts::valid_topic(s)).map(str::to_owned) {
-                    let title=format!("{brand} - Ordinary renewal");let body=renewal_lines.join("\n");
-                    std::thread::spawn(move||{if let Err(error)=quotahub::update::publish_reset_ntfy(&topic,&title,&body,provider){eprintln!("Mobile renewal notification failed: {error}");}});
+        let mut windows_lines=Vec::new();let mut mobile=Vec::<(String,String,String)>::new();let mut warning=false;let mut renewed=false;let mut claimed=false;
+        for n in notices {let (i,value,is_renewal)=match *n{Notice::Low(i,v)=>(i,v,false),Notice::Renewed(i)=>(i,0,true)};
+            let event=if is_renewal{if i==0{quotahub::notification::EventKind::OrdinaryFiveHour}else{quotahub::notification::EventKind::OrdinaryWeekly}}else{quotahub::notification::EventKind::LowQuota};
+            let window=if i==0{snapshot.five_hour.as_ref()}else{snapshot.weekly.as_ref()};let reset_at=window.and_then(|w|w.reset_at_unix).unwrap_or_default();
+            let line=if is_renewal{format!("{} · {} · {}",tr(if i==0{"5-hour limit"}else{"Weekly limit"}),tr("Ordinary renewal"),tr("Confirmed in account"))}else{format!("{}: {value}% {}",tr(if i==0{"5-hour limit"}else{"Weekly limit"}),tr("remaining"))};
+            let event_key=format!("account:{provider}:{}:{i}:{reset_at}",snapshot.scope.as_deref().unwrap_or(""));
+            if self.settings.notifications.allows(event,quotahub::notification::Channel::Windows)&&self.reset_seen.claim_delivery(&event_key,quotahub::reset_alerts::DeliveryChannel::Windows){windows_lines.push(line.clone());claimed=true;warning|=!is_renewal;renewed|=is_renewal;}
+            if self.settings.notifications.allows(event,quotahub::notification::Channel::Mobile)&&self.reset_config.enabled&&!self.reset_config.disabled[provider] {
+                if let Some(topic)=self.reset_config.topics[provider].as_deref().filter(|s|quotahub::reset_alerts::valid_topic(s)) {
+                    if self.reset_seen.claim_delivery(&event_key,quotahub::reset_alerts::DeliveryChannel::Mobile){let state=if is_renewal{tr("Ordinary renewal")}else{tr("Low quota warning")};mobile.push((topic.to_owned(),format!("{brand} - {state}"),line));claimed=true;}
                 }
             }
-            return;
         }
-        let level=notices.iter().filter_map(|n|if let Notice::Low(_,v)=n{Some(*v)}else{None}).min().unwrap_or(100);
-        let flags:NOTIFY_ICON_INFOTIP_FLAGS=if warning{NIIF_WARNING}else{NIIF_INFO};let Some(icon)=icons::number_icon(&level.to_string(),icons::rgb(100,180,240),level,24,self.light)else{return;};self.end_notify(hwnd);let mut d=data(hwnd,NOTIFY_UID);d.uFlags=NIF_ICON|NIF_MESSAGE|NIF_TIP|NIF_INFO;d.uCallbackMessage=WM_TRAY;d.hIcon=icon;d.dwInfoFlags=flags;icons::fill_wide(&mut d.szTip,"QuotaHub");icons::fill_wide(&mut d.szInfoTitle,&format!("QuotaHub · {brand}"));icons::fill_wide(&mut d.szInfo,&lines.join("\n"));unsafe{if Shell_NotifyIconW(NIM_ADD,&d).as_bool(){self.notify_icon=Some(icon);SetTimer(Some(hwnd),NOTIFY_TIMER,60000,None);}else{let _=DestroyIcon(icon);}}
+        if claimed&&self.reset_seen.save().is_err(){eprintln!("Could not persist notification deduplication state");return;}
+        if !windows_lines.is_empty(){
+            let state=if renewed&&!warning{tr("Ordinary renewal")}else if warning&&!renewed{tr("Low quota warning")}else{tr("Quota update")};
+            let message=format!("{brand} — {state}.\n{}",windows_lines.join("\n"));
+            if reset_toast(provider,&message,None,None).is_ok(){self.end_notify(hwnd);}else{
+                let level=notices.iter().filter_map(|n|if let Notice::Low(_,v)=n{Some(*v)}else{None}).min().unwrap_or(100);
+                let flags:NOTIFY_ICON_INFOTIP_FLAGS=if warning{NIIF_WARNING}else{NIIF_INFO};
+                if let Some(icon)=icons::number_icon(&level.to_string(),icons::rgb(100,180,240),level,24,self.light){self.end_notify(hwnd);let mut d=data(hwnd,NOTIFY_UID);d.uFlags=NIF_ICON|NIF_MESSAGE|NIF_TIP|NIF_INFO;d.uCallbackMessage=WM_TRAY;d.hIcon=icon;d.dwInfoFlags=flags;icons::fill_wide(&mut d.szTip,"QuotaHub");icons::fill_wide(&mut d.szInfoTitle,&format!("QuotaHub · {brand}"));icons::fill_wide(&mut d.szInfo,&windows_lines.join("\n"));unsafe{if Shell_NotifyIconW(NIM_ADD,&d).as_bool(){self.notify_icon=Some(icon);SetTimer(Some(hwnd),NOTIFY_TIMER,60000,None);}else{let _=DestroyIcon(icon);}}}
+            }
+        }
+        for (topic,title,body) in mobile{std::thread::spawn(move||{if let Err(error)=quotahub::update::publish_reset_ntfy(&topic,&title,&body,provider){eprintln!("Mobile quota notification failed: {error}");}});}
     }
     fn change_setting(&mut self,hwnd:HWND,cmd:u32){
     if (200..=501).contains(&cmd) {
@@ -555,7 +565,7 @@ impl App {
         crate::win_panel::hide_hover(hwnd);
         #[cfg(feature="experimental-xaml")] {self.bridge.set_hover(None);self.refresh_surface(hwnd);}
         if self.settings.save().is_err(){self.history_error=true;}self.sync_icons(hwnd);self.tick(hwnd);self.update_panel();return;
-    }if cmd==quotahub::monitor::COMMAND{if let Some(next)=crate::win_monitor::next(self.settings.dashboard_display){self.settings.dashboard_display=next;if self.settings.save().is_err(){self.history_error=true;}self.update_panel();}return;}if cmd==quotahub::startup::COMMAND{let Some(desired)=self.startup.view(self.startup_pending.is_some(),false).desired()else{return;};let context=self.startup.clone();let (tx,rx)=mpsc::channel();self.startup_pending=Some(rx);self.startup_error=false;std::thread::spawn(move||{let _=tx.send(context.set(desired));});self.update_panel();return;}match cmd{80|81=>self.switch_provider(if cmd==80{Provider::Codex}else{Provider::Claude}),70|71=>{self.settings.language=if cmd==70{Language::English}else{Language::Spanish};i18n::set(self.settings.language);crate::win_panel::hide_hover(hwnd);},10=>self.settings.show_used=!self.settings.show_used,11=>{self.settings.hover=!self.settings.hover;if !self.settings.hover{crate::win_panel::hide_hover(hwnd);}},12=>{self.settings.keep_history=!self.settings.keep_history;if self.settings.keep_history{if let Some(scope)=self.scope.as_deref(){self.history_error=self.history.save(scope).is_err();}}},13=>self.settings.alerts=!self.settings.alerts,14=>self.settings.reset_alerts=!self.settings.reset_alerts,15=>{self.settings.animations=!self.settings.animations;crate::win_panel::hide_hover(hwnd);},20..=23=>{self.settings.interval_secs=[30,60,120,300][(cmd-20)as usize];},24=>{self.settings.adaptive_refresh=!self.settings.adaptive_refresh;},25..=27=>self.settings.threshold=[5,10,25][(cmd-25)as usize],30=>{self.history=Default::default();self.history_error=quotahub::history::History::clear_saved().is_err();},40=>self.settings.layout.set_grouped(false),41=>self.settings.layout.set_grouped(true),42=>self.settings.layout.set_individual(),43=>self.settings.layout.icons=!self.settings.layout.icons,44=>self.settings.layout.reverse=!self.settings.layout.reverse,45=>self.settings.layout.unlocked=!self.settings.layout.unlocked,52=>self.settings.layout.toggle_central_position(),46=>self.settings.layout.reset_position(),47=>{self.settings.layout.central_position=false;self.settings.layout.after_batteryhub();},53=>self.settings.layout.after_tray_chevron(),48=>self.settings.layout.icons=true,49=>self.settings.layout.icons=false,50=>self.settings.show_used=false,51=>self.settings.show_used=true,1001..=1201=>{let n=cmd-1000;let(i,value)=if n<=100{(0,n)}else if (102..=201).contains(&n){(1,n-101)}else{return;};if !(1..=100).contains(&value){return;}self.settings.counters[i].threshold=Some(value as i32);},100..=131=>{if !self.settings.counter_command(cmd){return;}},_=>return}if (40..=53).contains(&cmd)||(100..=131).contains(&cmd){crate::win_panel::hide_hover(hwnd);#[cfg(feature="experimental-xaml")] {self.bridge.set_hover(None);}}if self.settings.save().is_err(){self.history_error=true;}self.sync_icons(hwnd);self.tick(hwnd);self.update_panel();}
+    }if cmd==quotahub::monitor::COMMAND{if let Some(next)=crate::win_monitor::next(self.settings.dashboard_display){self.settings.dashboard_display=next;if self.settings.save().is_err(){self.history_error=true;}self.update_panel();}return;}if cmd==quotahub::startup::COMMAND{let Some(desired)=self.startup.view(self.startup_pending.is_some(),false).desired()else{return;};let context=self.startup.clone();let (tx,rx)=mpsc::channel();self.startup_pending=Some(rx);self.startup_error=false;std::thread::spawn(move||{let _=tx.send(context.set(desired));});self.update_panel();return;}match cmd{80|81=>self.switch_provider(if cmd==80{Provider::Codex}else{Provider::Claude}),70|71=>{self.settings.language=if cmd==70{Language::English}else{Language::Spanish};i18n::set(self.settings.language);crate::win_panel::hide_hover(hwnd);},10=>self.settings.show_used=!self.settings.show_used,11=>{self.settings.hover=!self.settings.hover;if !self.settings.hover{crate::win_panel::hide_hover(hwnd);}},12=>{self.settings.keep_history=!self.settings.keep_history;if self.settings.keep_history{if let Some(scope)=self.scope.as_deref(){self.history_error=self.history.save(scope).is_err();}}},13=>self.settings.alerts=!self.settings.alerts,14=>self.settings.reset_alerts=!self.settings.reset_alerts,15=>{self.settings.animations=!self.settings.animations;crate::win_panel::hide_hover(hwnd);},20..=23=>{self.settings.interval_secs=[30,60,120,300][(cmd-20)as usize];},24=>{self.settings.adaptive_refresh=!self.settings.adaptive_refresh;},25..=27=>self.settings.threshold=[5,10,25][(cmd-25)as usize],30=>{self.history=Default::default();self.history_error=quotahub::history::History::clear_saved().is_err();},40=>self.settings.layout.set_grouped(false),41=>self.settings.layout.set_grouped(true),42=>self.settings.layout.set_individual(),43=>self.settings.layout.icons=!self.settings.layout.icons,44=>self.settings.layout.reverse=!self.settings.layout.reverse,45=>self.settings.layout.unlocked=!self.settings.layout.unlocked,52=>self.settings.layout.toggle_central_position(),46=>self.settings.layout.reset_position(),47=>{self.settings.layout.central_position=false;self.settings.layout.after_batteryhub();},53=>self.settings.layout.after_tray_chevron(),48=>self.settings.layout.icons=true,49=>self.settings.layout.icons=false,50=>self.settings.show_used=false,51=>self.settings.show_used=true,600..=613=>{if !self.settings.notifications.toggle(cmd){return;}},1001..=1201=>{let n=cmd-1000;let(i,value)=if n<=100{(0,n)}else if (102..=201).contains(&n){(1,n-101)}else{return;};if !(1..=100).contains(&value){return;}self.settings.counters[i].threshold=Some(value as i32);},100..=131=>{if !self.settings.counter_command(cmd){return;}},_=>return}if (40..=53).contains(&cmd)||(100..=131).contains(&cmd){crate::win_panel::hide_hover(hwnd);#[cfg(feature="experimental-xaml")] {self.bridge.set_hover(None);}}if self.settings.save().is_err(){self.history_error=true;}self.sync_icons(hwnd);self.tick(hwnd);self.update_panel();}
 }
 // Only the elapsed time since session input is read, never keys or mouse contents.
 fn idle_ms()->Option<u32>{

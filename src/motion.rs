@@ -107,7 +107,10 @@ pub fn settings_page_hit(x:f32,y:f32,tab:usize)->Option<DashHit>{
   }
   return RESET_CONTROLS.iter().find(|c|(c.x..c.x+c.w).contains(&x)&&(c.y..c.y+34.).contains(&y)).map(|c|DashHit::Preference(c.cmd));
  }
- if tab==9 {if (48.0..228.0).contains(&x)&&(180.0..216.0).contains(&y){return Some(DashHit::Preference(13));}if (244.0..424.0).contains(&x)&&(180.0..216.0).contains(&y){return Some(DashHit::Preference(14));}}
+ if tab==9 {
+  if (148.0..484.0).contains(&y){let row=((y-148.0)/48.0)as u32;if row<7{if (420.0..580.0).contains(&x){return Some(DashHit::Preference(600+row*2));}if (610.0..770.0).contains(&x){return Some(DashHit::Preference(601+row*2));}}}
+  if (48.0..228.0).contains(&x)&&(492.0..526.0).contains(&y){return Some(DashHit::Preference(13));}if (244.0..424.0).contains(&x)&&(492.0..526.0).contains(&y){return Some(DashHit::Preference(14));}
+ }
  if tab==10 && (48.0..228.0).contains(&x)&&(340.0..376.0).contains(&y){return Some(DashHit::Preference(15));}
  if tab==11 {if (48.0..228.0).contains(&x)&&(300.0..336.0).contains(&y){return Some(DashHit::Preference(24));}if (244.0..424.0).contains(&x)&&(300.0..336.0).contains(&y){return Some(DashHit::Preference(12));}}
  if tab==11 && (48.0..288.0).contains(&x)&&(360.0..394.0).contains(&y){return Some(DashHit::InstallUpdate);}
@@ -124,8 +127,9 @@ pub fn settings_page_hit(x:f32,y:f32,tab:usize)->Option<DashHit>{
 }
 #[cfg(test)]mod settings_hits{use super::*;#[test]fn settings_controls_and_gaps(){for c in CONTROLS{assert_eq!(dashboard_hit(c.x+171.,c.y+1.,3,false),Some(DashHit::Preference(c.cmd)));}assert_eq!(settings_hit(172.,120.),None);assert_eq!(settings_hit(30.,20.),Some(DashHit::Back));assert_eq!(dashboard_hit(50.,120.,0,false),None);}}
 #[cfg(test)]mod settings_sidebar_tests{use super::*;#[test]fn nine_section_sidebar_and_shifted_controls(){for (i,y) in [90.,146.,202.,258.,314.,370.,426.,482.,538.].into_iter().enumerate(){assert_eq!(settings_page_hit(40.,y,3),Some(DashHit::SettingsPage(SETTINGS_PAGES[i])));}assert_eq!(settings_page_hit(220.,120.,7),Some(DashHit::Preference(540)));assert_eq!(settings_page_hit(220.,20.,5),Some(DashHit::SettingsPage(4)));assert_eq!(settings_page_hit(360.+170.,638.,3),None);}}
+#[cfg(test)]mod notification_route_hits{use super::*;#[test]fn every_event_has_independent_windows_and_mobile_controls(){for row in 0..7{let y=148.+row as f32*48.+5.;assert_eq!(settings_page_hit(610.,y,9),Some(DashHit::Preference(600+row*2)));assert_eq!(settings_page_hit(800.,y,9),Some(DashHit::Preference(601+row*2)));}}}
 #[cfg(test)]mod widget_indicator_hits{use super::*;#[test]fn widget_color_toggles_and_reset_indicator_are_independently_reachable(){for (cmd,x,y) in [(558,44.,424.),(559,226.,424.),(544,44.,492.)]{assert_eq!(settings_page_hit(x+170.+1.,y+1.,7),Some(DashHit::Preference(cmd)));}assert_eq!(WIDGET_CONTROLS.iter().find(|c|c.cmd==558).unwrap().label,"Green indicator");assert_eq!(WIDGET_CONTROLS.iter().find(|c|c.cmd==559).unwrap().label,"Red indicator");}}
-#[cfg(test)]mod preview_settings_hits{use super::*;#[test]fn notification_appearance_and_advanced_controls_are_live(){assert_eq!(settings_page_hit(170.+60.,190.,9),Some(DashHit::Preference(13)));assert_eq!(settings_page_hit(170.+250.,190.,9),Some(DashHit::Preference(14)));assert_eq!(settings_page_hit(170.+60.,350.,10),Some(DashHit::Preference(15)));assert_eq!(settings_page_hit(170.+60.,310.,11),Some(DashHit::Preference(24)));assert_eq!(settings_page_hit(170.+250.,310.,11),Some(DashHit::Preference(12)));assert_eq!(settings_page_hit(170.+60.,370.,11),Some(DashHit::InstallUpdate));assert_eq!(settings_page_hit(220.,269.,8),Some(DashHit::Preference(542)));}}
+#[cfg(test)]mod preview_settings_hits{use super::*;#[test]fn notification_appearance_and_advanced_controls_are_live(){assert_eq!(settings_page_hit(230.,500.,9),Some(DashHit::Preference(13)));assert_eq!(settings_page_hit(500.,500.,9),Some(DashHit::Preference(14)));assert_eq!(settings_page_hit(170.+60.,350.,10),Some(DashHit::Preference(15)));assert_eq!(settings_page_hit(170.+60.,310.,11),Some(DashHit::Preference(24)));assert_eq!(settings_page_hit(170.+250.,310.,11),Some(DashHit::Preference(12)));assert_eq!(settings_page_hit(170.+60.,370.,11),Some(DashHit::InstallUpdate));assert_eq!(settings_page_hit(220.,269.,8),Some(DashHit::Preference(542)));}}
 
 // Dashboard uses a centred logical canvas. The same transform drives painting and input.
 pub const DASH_WIDTH:f32=1010.;

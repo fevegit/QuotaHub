@@ -293,16 +293,15 @@ fn settings_page(c:&mut Draw,d:&Data,selected:usize,tab:usize,preview_fonts:&mut
   let title=match tab{9=>"Notifications",10=>"Appearance",11=>"Advanced",_=>"About"};
   c.card(28.,68.,777.,532.);c.tx(title,48.,86.,700.,32.,22.,600,t.text);
   if tab==9 {
-   let cfg=quotahub::reset_alerts::Config::load();let relay=quotahub::reset_alerts::view();
-   c.tx("Quota notifications",48.,142.,330.,24.,15.,600,t.text);
-   c.toggle("Low quota alerts",48.,180.,180.,36.,a.alerts,true);c.toggle("Renewal alerts",244.,180.,180.,36.,a.reset_alerts,true);
-   c.tx("Persistent Windows notifications",48.,236.,330.,22.,13.,500,t.text);
-   c.tx("Provider sounds",48.,270.,150.,20.,12.,400,t.dim);
-   for(i,y) in [(0,298.),(1,326.)]{let sound=cfg.sounds[i].as_deref().and_then(|p|std::path::Path::new(p).file_name()).map(|n|n.to_string_lossy()).unwrap_or_else(||tr("System sound").into());c.tx(&format!("{} · {sound}",if i==0{"Codex"}else{"Claude"}),48.,y,360.,22.,12.,400,t.text);}
-   c.tx("Phone / ntfy",468.,142.,300.,24.,15.,600,t.text);
-   c.tx(if relay.connected{"Relay online"}else{"Relay status unavailable"},468.,180.,300.,22.,13.,600,if relay.connected{t.green}else{t.dim});
-   c.tx("The relay keeps public alerts",468.,212.,312.,20.,12.,400,t.dim);c.tx("running while this PC is off.",468.,232.,312.,20.,12.,400,t.dim);
-   c.tx("Sounds are configured independently under Reset Alerts.",468.,278.,312.,40.,12.,400,t.dim);
+   let relay=quotahub::reset_alerts::view();
+   c.tx("Delivery by event",48.,116.,350.,24.,15.,600,t.text);
+   c.tx("Windows",420.,116.,160.,24.,12.,600,t.dim);c.tx("Mobile · account",610.,116.,160.,24.,12.,600,t.dim);
+   let events=["5-hour ordinary renewal","Weekly ordinary renewal","Low quota","Extraordinary possible","Extraordinary confirmed","Extraordinary applied","Banked reset"];
+   let kinds=[quotahub::notification::EventKind::OrdinaryFiveHour,quotahub::notification::EventKind::OrdinaryWeekly,quotahub::notification::EventKind::LowQuota,quotahub::notification::EventKind::ExtraordinaryPossible,quotahub::notification::EventKind::ExtraordinaryConfirmed,quotahub::notification::EventKind::ExtraordinaryApplied,quotahub::notification::EventKind::BankedReset];
+   for (i,(label,kind)) in events.into_iter().zip(kinds).enumerate(){let y=148.+i as f32*48.;c.tx(tr(label),48.,y,350.,34.,13.,500,t.text);c.toggle(tr("Windows"),420.,y,160.,34.,a.notifications.allows(kind,quotahub::notification::Channel::Windows),true);c.toggle(tr("Mobile"),610.,y,160.,34.,a.notifications.allows(kind,quotahub::notification::Channel::Mobile),true);}
+   c.toggle("Low quota alerts",48.,492.,180.,34.,a.alerts,true);c.toggle("Renewal alerts",244.,492.,180.,34.,a.reset_alerts,true);
+   c.tx(if relay.connected{"Relay online"}else{"Relay status unavailable"},454.,496.,310.,20.,12.,600,if relay.connected{t.green}else{t.dim});
+   c.tx("Mobile routes apply to account events. Public relay alerts continue while this PC is off.",48.,548.,720.,22.,11.,400,t.dim);
   } else if tab==10 {
    c.tx("Windows theme",48.,142.,330.,24.,15.,600,t.text);c.tx("System colors · per-monitor DPI · monitor-aware placement",48.,174.,650.,22.,13.,400,t.dim);
    for (i,(label,color)) in [("System window",t.bg),("Surface",t.card),("Accent",t.accent),("Text",t.text)].into_iter().enumerate(){let x=48.+i as f32*104.;c.round(x,222.,82.,54.,8.,color);c.tx(label,x,282.,82.,20.,11.,400,t.dim);}

@@ -30,3 +30,4 @@ pub mod monitor;
 
 pub mod update;
 pub mod reset_alerts;
+pub mod notification;

@@ -30,17 +30,52 @@ pub struct Message { pub id:String, pub event:String, pub title:Option<String>, 
 impl Default for Message { fn default()->Self { Self{id:String::new(),event:String::new(),title:None,message:None} } }
 impl Message {
     pub fn is_local_account_event(&self)->bool { let s=self.title.as_deref().unwrap_or("").to_lowercase();s.contains("extraordinary reset applied")||s.contains("reset extraordinario aplicado")||s.contains("reinicio extraordinario aplicado") }
-    pub fn is_public_applied(&self)->bool { let s=self.title.as_deref().unwrap_or("").to_lowercase();s.contains("reset aplicado")||s.contains("reset applied")||s.contains("reset confirmado")||s.contains("reset confirmed")||s.contains("has been reset")||s.contains("have been reset")||s.contains("were reset") }
+    pub fn is_public_applied(&self)->bool { let s=self.title.as_deref().unwrap_or("").to_lowercase();s.contains("reset aplicado")||s.contains("reset applied")||s.contains("applied publicly")||s.contains("aplicado públicamente")||s.contains("has been reset")||s.contains("have been reset")||s.contains("were reset") }
+    pub fn is_announcement(&self)->bool {let s=format!("{} {}",self.title.as_deref().unwrap_or(""),self.message.as_deref().unwrap_or("")).to_lowercase();s.contains("announced")||s.contains("announcement")||s.contains("scheduled")||s.contains("anunciado")||s.contains("programado")||s.contains("will reset")||s.contains("will be reset")||s.contains("possible extraordinary reset")||s.contains("extraordinary reset possible")||s.contains("posible reset extraordinario")||s.contains("posible reinicio extraordinario")}
+    /// Local QuotaHub renewal notifications are published to ntfy for the phone and then
+    /// read back by the Windows relay poller. They must not be re-presented as public alerts.
+    pub fn is_local_delivery_echo(&self)->bool {
+        let title=self.title.as_deref().unwrap_or("").to_lowercase();
+        let body=self.message.as_deref().unwrap_or("").to_lowercase();
+        let account_confirmation=body.contains("confirmed in account")||body.contains("confirmado en tu cuenta");
+        let local_event=title.contains("ordinary renewal")||title.contains("extraordinary reset")||
+            title.contains("banked reset")||title.contains("renovación ordinaria")||
+            title.contains("reinicio extraordinario")||title.contains("crédito de reset");
+        local_event&&account_confirmation
+    }
+    pub fn notification_kind(&self)->Option<crate::notification::EventKind> {
+        use crate::notification::EventKind as K;
+        if self.is_local_delivery_echo(){return None;}
+        let text=format!("{} {}",self.title.as_deref().unwrap_or(""),self.message.as_deref().unwrap_or("")).to_lowercase();
+        if text.contains("banked reset")||text.contains("reset credit available")||text.contains("crédito de reset") {return Some(K::BankedReset);}
+        if text.contains("ordinary renewal")||text.contains("renovación ordinaria") {return Some(if text.contains("weekly")||text.contains("semanal"){K::OrdinaryWeekly}else{K::OrdinaryFiveHour});}
+        if text.contains("extraordinary reset confirmed")||text.contains("extraordinary reset was confirmed")||text.contains("reset confirmed")||text.contains("reinicio extraordinario confirmado")||text.contains("reset extraordinario confirmado") {return Some(K::ExtraordinaryConfirmed);}
+        if self.is_public_applied()||self.is_local_account_event(){return Some(K::ExtraordinaryApplied);}
+        if self.is_announcement(){return Some(K::ExtraordinaryPossible);}
+        None
+    }
 }
 pub fn messages(data:&[u8])->Vec<Message> {
     String::from_utf8_lossy(data).lines().filter_map(|line|serde_json::from_str::<Message>(line).ok())
         .filter(|m|m.event=="message").collect()
 }
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub enum DeliveryChannel { Windows, Mobile }
 #[derive(Default,Serialize,Deserialize)]
-pub struct Seen { ids:HashSet<String>, initialized:[bool;2] }
+#[serde(default)]
+pub struct Seen { ids:HashSet<String>, initialized:[bool;2], delivery_claims:HashSet<String> }
 impl Seen {
     pub fn load()->Self { root().and_then(|p|read_json(&p.join("reset-seen.json"))).unwrap_or_default() }
-    pub fn save(&self) { if let Some(p)=root(){let _=write_json(&p.join("reset-seen.json"),self);} }
+    pub fn save(&self)->std::io::Result<()> {write_json(&root().ok_or(std::io::ErrorKind::NotFound)?.join("reset-seen.json"),self)}
+    /// Claim one event delivery per channel. Event keys are hashed before persistence so
+    /// provider account scopes or source text never enter the delivery ledger.
+    pub fn claim_delivery(&mut self,event_key:&str,channel:DeliveryChannel)->bool {
+        use sha2::Digest;
+        let hash=sha2::Sha256::digest(event_key.as_bytes());
+        let digest=hash.iter().map(|b|format!("{b:02x}")).collect::<String>();
+        let channel=match channel{DeliveryChannel::Windows=>"windows",DeliveryChannel::Mobile=>"mobile"};
+        self.delivery_claims.insert(format!("{channel}:{digest}"))
+    }
     pub fn accept(&mut self, provider:usize, messages:Vec<Message>)->Vec<Message> {
         let first=!self.initialized[provider];
         self.initialized[provider]=true;
@@ -63,6 +98,66 @@ impl Seen {
         assert!(seen.accept(0,messages(data)).is_empty());
         let next=b"{\"id\":\"2\",\"event\":\"message\",\"message\":\"test\"}\n";
         assert_eq!(seen.accept(0,messages(next)).len(),1);
+    }
+
+    #[test] fn local_ordinary_renewal_ntfy_echo_is_not_a_second_windows_event() {
+        let msg=Message{title:Some("Codex - Ordinary renewal".into()),message:Some("5-hour limit · Ordinary renewal · Confirmed in account".into()),..Default::default()};
+        assert!(msg.is_local_delivery_echo());
+        let public=Message{title:Some("Codex · Ordinary renewal announced".into()),message:Some("Public source".into()),..Default::default()};
+        assert!(!public.is_local_delivery_echo());
+        let spanish=Message{title:Some("Codex - Renovación ordinaria".into()),message:Some("Confirmado en tu cuenta".into()),..Default::default()};
+        assert!(spanish.is_local_delivery_echo());
+    }
+
+    #[test] fn local_echo_filter_covers_reset_and_banked_events_but_not_public_events() {
+        for title in ["Codex - Extraordinary reset applied","Claude - Banked reset used"] {
+            let msg=Message{title:Some(title.into()),message:Some("Confirmed in account".into()),..Default::default()};
+            assert!(msg.is_local_delivery_echo());
+            assert_eq!(msg.notification_kind(),None);
+        }
+        let public=Message{title:Some("Claude - Extraordinary reset applied publicly".into()),message:Some("Applied publicly".into()),..Default::default()};
+        assert!(!public.is_local_delivery_echo());
+        assert_eq!(public.notification_kind(),Some(crate::notification::EventKind::ExtraordinaryApplied));
+    }
+
+    #[test] fn ordinary_renewal_never_classifies_as_extraordinary() {
+        let weekly=Message{title:Some("Codex - Ordinary renewal".into()),message:Some("Weekly limit".into()),..Default::default()};
+        let five_hour=Message{title:Some("Claude - Ordinary renewal".into()),message:Some("5-hour limit".into()),..Default::default()};
+        let possible=Message{title:Some("Codex extraordinary reset announced".into()),message:Some("Scheduled for tomorrow".into()),..Default::default()};
+        let confirmed=Message{title:Some("Claude extraordinary reset confirmed".into()),..Default::default()};
+        assert_eq!(weekly.notification_kind(),Some(crate::notification::EventKind::OrdinaryWeekly));
+        assert_eq!(five_hour.notification_kind(),Some(crate::notification::EventKind::OrdinaryFiveHour));
+        assert_eq!(possible.notification_kind(),Some(crate::notification::EventKind::ExtraordinaryPossible));
+        assert_eq!(confirmed.notification_kind(),Some(crate::notification::EventKind::ExtraordinaryConfirmed));
+    }
+
+    #[test] fn delivery_claims_persist_and_are_independent_by_channel() {
+        let mut seen=Seen::default();
+        assert!(seen.claim_delivery("renewal:codex:weekly:42",DeliveryChannel::Windows));
+        assert!(!seen.claim_delivery("renewal:codex:weekly:42",DeliveryChannel::Windows));
+        assert!(seen.claim_delivery("renewal:codex:weekly:42",DeliveryChannel::Mobile));
+        let mut restored:Seen=serde_json::from_str(&serde_json::to_string(&seen).unwrap()).unwrap();
+        assert!(!restored.claim_delivery("renewal:codex:weekly:42",DeliveryChannel::Windows));
+        assert!(!restored.claim_delivery("renewal:codex:weekly:42",DeliveryChannel::Mobile));
+    }
+
+    #[test] fn relay_echo_retry_after_restart_never_reopens_local_windows_delivery() {
+        let mut seen=Seen::default();
+        seen.accept(0,vec![Message{id:"baseline".into(),..Default::default()}]);
+        let echo=Message{id:"relay-echo-1".into(),event:"message".into(),title:Some("Codex - Ordinary renewal".into()),message:Some("Weekly limit · Ordinary renewal · Confirmed in account".into())};
+        let batch=seen.accept(0,vec![echo.clone()]);
+        assert_eq!(batch.len(),1);
+        assert!(batch[0].is_local_delivery_echo());
+        assert_eq!(batch[0].notification_kind(),None);
+        let mut restarted:Seen=serde_json::from_str(&serde_json::to_string(&seen).unwrap()).unwrap();
+        assert!(restarted.accept(0,vec![echo]).is_empty());
+    }
+
+    #[test] fn concurrent_delivery_claims_admit_one_per_channel() {
+        use std::sync::{Arc,Mutex};
+        let seen=Arc::new(Mutex::new(Seen::default()));
+        let threads=(0..16).map(|_|{let seen=Arc::clone(&seen);std::thread::spawn(move||seen.lock().unwrap().claim_delivery("reset:codex:applied:100",DeliveryChannel::Windows))}).collect::<Vec<_>>();
+        assert_eq!(threads.into_iter().map(|t|t.join().unwrap()).filter(|claimed|*claimed).count(),1);
     }
 }
 
@@ -161,6 +256,7 @@ pub fn checked(connected:bool,heartbeat:Option<i64>,batches:&[(usize,Vec<Message
         for (provider, messages) in batches {
             for m in messages {
                 if let Some(text)=&m.message {
+                    if m.is_local_delivery_echo(){continue;}
                     let text=m.title.as_deref().map(|title|format!("{title}\n{text}")).unwrap_or_else(||text.clone());
                     let entry=Entry{provider:*provider,message:text.clone(),observed:now};
                     if entry.is_test() {

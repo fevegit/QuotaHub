@@ -10,7 +10,7 @@ const CORRELATION_SECS:i64=72*60*60;
 
 #[derive(Clone,Copy,Debug,Default,PartialEq,Eq,Serialize,Deserialize)]
 #[serde(rename_all="snake_case")]
-pub enum Classification { #[default] Baseline, NoChange, OrdinaryRenewal, ExtraordinaryApplied, ManualReset, AccountChanged, Indeterminate, ReadingError }
+pub enum Classification { #[default] Baseline, NoChange, OrdinaryRenewal, ExtraordinaryApplied, ManualReset, BankedResetAccumulated, AccountChanged, Indeterminate, ReadingError }
 
 #[derive(Clone,Debug,PartialEq,Eq,Serialize,Deserialize)]
 #[serde(default)]
@@ -67,8 +67,16 @@ impl Tracker {
             let class=classify_window(old,new,previous.credits,current.credits,at,correlated);
             changes.push(WindowChange{index,before:old.remaining,after:new.remaining,classification:class});
         }
+        let credit_gain=previous.credits.zip(current.credits).filter(|(before,after)|after>before);
+        if changes.is_empty() {
+            self.previous[provider]=Some(current);
+            let Some((before,after))=credit_gain else{return Vec::new();};
+            let id=format!("{provider}:{scope}:banked-credit:{before}:{after}");
+            if self.seen.iter().any(|x|x==&id){return Vec::new();}
+            self.seen.push(id.clone());if self.seen.len()>256{self.seen.drain(..self.seen.len()-256);}
+            return vec![Event{id,provider,classification:Classification::BankedResetAccumulated,changes:Vec::new(),detected_at:at,public_correlated:false}];
+        }
         self.previous[provider]=Some(current);
-        if changes.is_empty() {return Vec::new();}
         let classification=if changes.iter().any(|c|c.classification==Classification::ManualReset){Classification::ManualReset}
             else if changes.iter().any(|c|c.classification==Classification::ExtraordinaryApplied){Classification::ExtraordinaryApplied}
             else if changes.iter().all(|c|c.classification==Classification::OrdinaryRenewal){Classification::OrdinaryRenewal}
@@ -95,7 +103,7 @@ fn classify_window(old:&WindowReading,new:&WindowReading,old_credits:Option<u64>
 
 pub fn event_message(event:&Event)->String {
     let provider=if event.provider==0{"Codex"}else{"Claude"};
-    let state=crate::i18n::tr(match event.classification {Classification::ExtraordinaryApplied=>"Extraordinary reset applied",Classification::ManualReset=>"Banked reset used",Classification::OrdinaryRenewal=>"Ordinary renewal",Classification::AccountChanged=>"Account changed",_=>"Quota recovery needs review"});
+    let state=crate::i18n::tr(match event.classification {Classification::ExtraordinaryApplied=>"Extraordinary reset applied",Classification::ManualReset=>"Banked reset used",Classification::BankedResetAccumulated=>"Banked reset credit available",Classification::OrdinaryRenewal=>"Ordinary renewal",Classification::AccountChanged=>"Account changed",_=>"Quota recovery needs review"});
     let changes=event.changes.iter().map(|c|format!("{}: {}% → {}%",crate::i18n::tr(if c.index==0{"5-hour limit"}else{"Weekly limit"}),c.before,c.after)).collect::<Vec<_>>().join("\n");
     let detected=crate::reset_alerts::local_datetime(event.detected_at).unwrap_or_else(||"Unknown".into());
     let origin=crate::i18n::tr(if event.public_correlated{"Direct account reading; correlated with a prior public announcement."}else{"Detected directly in your account."});
@@ -108,11 +116,12 @@ pub fn notification_content(event:&Event)->Option<(String,String)> {
     let state=match event.classification {
         Classification::ExtraordinaryApplied=>"Extraordinary reset applied",
         Classification::ManualReset=>"Banked reset used",
+        Classification::BankedResetAccumulated=>"Banked reset credit available",
         Classification::OrdinaryRenewal=>"Ordinary renewal",
         _=>return None,
     };
     let provider=if event.provider==0{"Codex"}else{"Claude"};
-    let changes=event.changes.iter().map(|c|format!("{} {}% → {}%",crate::i18n::tr(if c.index==0{"5-hour limit"}else{"Weekly limit"}),c.before,c.after)).collect::<Vec<_>>().join(" · ");
+    let changes=if event.changes.is_empty(){crate::i18n::tr("A banked reset credit was added.").to_string()}else{event.changes.iter().map(|c|format!("{} {}% → {}%",crate::i18n::tr(if c.index==0{"5-hour limit"}else{"Weekly limit"}),c.before,c.after)).collect::<Vec<_>>().join(" · ")};
     let detected=crate::reset_alerts::local_datetime(event.detected_at).unwrap_or_else(||"Unknown".into());
     let mut status=crate::i18n::tr("Confirmed in account").to_string();
     if event.public_correlated {status.push_str(&format!(" · {}",crate::i18n::tr("Correlated with public announcement")));}
@@ -141,6 +150,7 @@ pub fn public_application_already_notified(entries:&[Entry],provider:usize,detec
     #[test] fn read_errors_do_not_change_the_saved_baseline(){assert_eq!(Tracker::last_error(1),Classification::ReadingError);}
     #[test] fn recent_public_application_suppresses_duplicate_local_delivery(){let e=Entry{provider:0,message:"Reset applied".into(),observed:1050};assert!(public_application_already_notified(&[e.clone()],0,1100));assert!(!public_application_already_notified(&[e],1,1100));}
     #[test] fn persisted_baseline_detects_a_reset_after_restart_without_duplicates(){let mut first=Tracker::default();first.observe(0,&snap("a",1000,8,900000,Some(2)),&[]);let json=serde_json::to_string(&first).unwrap();let mut resumed:Tracker=serde_json::from_str(&json).unwrap();let next=snap("a",1100,100,900000,Some(2));let events=resumed.observe(0,&next,&[]);assert_eq!(events[0].classification,Classification::ExtraordinaryApplied);assert!(resumed.observe(0,&next,&[]).is_empty());}
+    #[test] fn increasing_banked_credit_is_a_separate_persisted_event(){let mut t=Tracker::default();t.observe(0,&snap("a",1000,30,900000,Some(1)),&[]);let event=t.observe(0,&snap("a",1100,30,900000,Some(2)),&[]);assert_eq!(event.len(),1);assert_eq!(event[0].classification,Classification::BankedResetAccumulated);assert!(t.observe(0,&snap("a",1100,30,900000,Some(2)),&[]).is_empty());}
 }
 
 #[cfg(test)] mod notification_copy_tests {
@@ -150,6 +160,7 @@ pub fn public_application_already_notified(entries:&[Entry],provider:usize,detec
         let extraordinary=notification_content(&event(Classification::ExtraordinaryApplied)).unwrap();
         assert!(extraordinary.0.contains("Extraordinary reset applied"));assert!(extraordinary.1.contains("Confirmed in account"));assert!(extraordinary.1.contains("Application time: unknown."));assert!(extraordinary.1.contains("Correlated with public announcement"));
         assert!(notification_content(&event(Classification::ManualReset)).unwrap().0.contains("Banked reset used"));
+        assert!(notification_content(&event(Classification::BankedResetAccumulated)).unwrap().0.contains("Banked reset credit available"));
         assert!(notification_content(&event(Classification::OrdinaryRenewal)).unwrap().0.contains("Ordinary renewal"));
         assert!(notification_content(&event(Classification::Indeterminate)).is_none());
     }
