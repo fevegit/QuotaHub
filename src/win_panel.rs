@@ -380,7 +380,7 @@ fn viewport(h:HWND)->Option<motion::Viewport>{unsafe{let mut r=RECT::default();G
 fn mouse_logical(v:motion::Viewport,lp:LPARAM)->Option<(f32,f32)>{v.logical((lp.0 as u16 as i16)as i32,((lp.0>>16)as u16 as i16)as i32)}
 fn threshold_edit_click(h:HWND,x:f32,y:f32)->bool{
  let action=STATE.with(|s|{let mut s=s.borrow_mut();
-  if (4..=5).contains(&s.tab)&&(552. ..652.).contains(&x)&&(268. ..302.).contains(&y){let i=s.tab-4;s.threshold_edit=Some((i,String::new(),true));return (true,None);}
+  if (4..=5).contains(&s.tab)&&(722. ..822.).contains(&x)&&(268. ..302.).contains(&y){let i=s.tab-4;s.threshold_edit=Some((i,String::new(),true));return (true,None);}
   (false,s.threshold_edit.take())
  });
  if action.0{unsafe{let _=SetFocus(Some(h));}redraw(h);return true;}
