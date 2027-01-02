@@ -171,8 +171,8 @@ fn dashboard_multi(c:&mut Draw,d:&Data,end:i64,l:motion::DashboardLayout,provide
   for index in 0..2 {
    let y=176.+index as f32*60.;let w=snap.and_then(|s|if index==0{s.five_hour.as_ref()}else{s.weekly.as_ref()});
    c.tx(if index==0{"5-hour"}else{"Weekly"},x+18.,y,92.,24.,13.,500,t.dim);
-   c.right(&w.map(|v|format!("{}%",v.remaining_percent)).unwrap_or_else(||"—".into()),x+cardw-102.,y-4.,84.,32.,24.,600,indicator_color(t,w,d.settings,provider));
-   c.bar(x+18.,y+29.,cardw-36.,6.,w,d.settings.threshold);
+   c.right(&w.map(|v|format!("{}%",v.remaining_percent)).unwrap_or_else(||"—".into()),x+cardw-102.,y-4.,84.,32.,24.,600,indicator_color(t,w,d.settings,index));
+   c.bar(x+18.,y+29.,cardw-36.,6.,w,d.settings.threshold_for(index));
    c.tx(&w.and_then(|v|v.reset_at_unix).map(|r|format!("Resets {}",clock(r,"%d %b, %H:%M"))).unwrap_or_else(||"Reset time unavailable".into()),x+18.,y+37.,cardw-36.,20.,12.,400,t.dim);
   }
   if let Some(n)=snap.and_then(|s|s.available_reset_credits){c.tx(&format!("{n} banked resets"),x+18.,326.,cardw-36.,22.,13.,500,t.text);}
@@ -206,7 +206,7 @@ fn settings_widget_preview(c:&mut Draw,d:&Data,a:Settings){
  let dpi=std::env::var("QUOTAHUB_PREVIEW_DPI").ok().and_then(|v|v.parse::<u32>().ok()).filter(|v|(96..=480).contains(v)).unwrap_or_else(||(96.*c.s).round()as u32);
  let (pixels,width,height)=crate::win_xaml::preview_frame(a,values,levels,indicator,crate::win_icons::taskbar_is_light(),dpi);
  let y=116.+(204.-height as f32/c.s)/2.;c.pixels(454.,y,width,height,&pixels);
- c.tx("Warning threshold",444.,342.,150.,24.,12.,400,c.t.dim);c.right(&format!("Codex {}% · Claude {}%",a.threshold_for(0),a.threshold_for(1)),594.,342.,200.,24.,12.,500,c.t.text);
+ c.tx("Warning threshold",444.,342.,150.,24.,12.,400,c.t.dim);c.right(&format!("{} {}% · {} {}%",tr("5-hour"),a.threshold_for(0),tr("Weekly"),a.threshold_for(1)),594.,342.,200.,24.,12.,500,c.t.text);
 }
 #[cfg(not(feature="experimental-xaml"))]
 fn settings_widget_preview(c:&mut Draw,_d:&Data,a:Settings){let t=c.t;c.tx("Live preview",444.,82.,350.,28.,18.,600,t.text);c.round(444.,116.,350.,204.,10.,t.bg);if !a.provider_widget{c.tx("Provider widget off",464.,188.,310.,32.,13.,400,t.dim);}}
@@ -308,8 +308,8 @@ fn settings_page(c:&mut Draw,d:&Data,selected:usize,tab:usize,preview_fonts:&mut
    for (i,(label,color)) in [("System window",t.bg),("Surface",t.card),("Accent",t.accent),("Text",t.text)].into_iter().enumerate(){let x=48.+i as f32*104.;c.round(x,222.,82.,54.,8.,color);c.tx(label,x,282.,82.,20.,11.,400,t.dim);}
    c.toggle("Animations",48.,340.,180.,36.,a.animations,true);c.tx("Animation also respects the Windows accessibility setting.",48.,390.,560.,24.,12.,400,t.dim);
    c.tx("Live component preview",468.,142.,300.,24.,15.,600,t.text);c.round(468.,180.,296.,176.,8.,t.bg);
-   c.logo(0,486.,196.,16.,t.text);c.tx("Codex",510.,196.,180.,20.,13.,600,t.text);c.bar(486.,226.,250.,8.,d.providers[0].as_ref().and_then(|s|s.weekly.as_ref()),a.threshold);
-   c.logo(1,486.,254.,16.,t.text);c.tx("Claude",510.,254.,180.,20.,13.,600,t.text);c.bar(486.,284.,250.,8.,d.providers[1].as_ref().and_then(|s|s.weekly.as_ref()),a.threshold);
+   c.logo(0,486.,196.,16.,t.text);c.tx("Codex",510.,196.,180.,20.,13.,600,t.text);c.bar(486.,226.,250.,8.,d.providers[0].as_ref().and_then(|s|s.weekly.as_ref()),a.threshold_for(1));
+   c.logo(1,486.,254.,16.,t.text);c.tx("Claude",510.,254.,180.,20.,13.,600,t.text);c.bar(486.,284.,250.,8.,d.providers[1].as_ref().and_then(|s|s.weekly.as_ref()),a.threshold_for(1));
    c.tx("Same palette as the dashboard.",486.,316.,250.,32.,11.,400,t.dim);
   } else if tab==11 {
    c.tx("Refresh and local storage",48.,142.,350.,24.,15.,600,t.text);
@@ -359,11 +359,13 @@ fn counter_settings_page(c:&mut Draw,d:&Data,i:usize){
  let t=c.t;let a=d.settings;let inherited=a.counters[i]==Default::default();
  c.card(28.,68.,393.,532.);c.card(428.,68.,384.,532.);
  for (x,y,label) in [(44.,82.,"Counter style"),(44.,160.,"Percentage"),(44.,238.,"Hover"),(44.,394.,"Restore preferences"),(444.,82.,"Low quota warning"),(444.,160.,"Quota renewal"),(444.,238.,"Warning threshold")]{c.tx(label,x,y,350.,24.,14.,600,t.text);}
- c.segmented(&motion::COUNTER_CONTROLS[0..2],if a.icons_for(i){0}else{1});c.segmented(&motion::COUNTER_CONTROLS[2..4],if a.used_for(i){3}else{2});c.segmented(&motion::COUNTER_CONTROLS[7..10],6+[5,10,25].iter().position(|v|*v==a.threshold_for(i)).unwrap_or(1)as u32);
- for b in motion::COUNTER_CONTROLS{if matches!(b.cmd,0..=3|6..=8){continue;}let active=match b.cmd{4=>a.hover_for(i),5=>a.alerts_for(i),9=>a.renewal_for(i),10=>inherited,_=>false};c.toggle(b.label,b.x,b.y,b.w,34.,active,control_enabled(motion::DashHit::Preference(100+i as u32*16+b.cmd),d));}
+ c.segmented(&motion::COUNTER_CONTROLS[0..2],if a.icons_for(i){0}else{1});c.segmented(&motion::COUNTER_CONTROLS[2..4],if a.used_for(i){3}else{2});
+ for cmd in [11u32,12]{let b=motion::COUNTER_CONTROLS.iter().find(|b|b.cmd==cmd).unwrap();c.button(b.label,b.x,b.y,b.w,34.,false,control_enabled(motion::DashHit::Preference(100+i as u32*16+b.cmd),d));}
+ c.round(552.,268.,100.,34.,7.,t.button);c.text(&format!("{}%",a.threshold_for(i)),552.,268.,100.,34.,14.,600,Face::Text,t.text,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
+ for b in motion::COUNTER_CONTROLS{if matches!(b.cmd,0..=3|11|12){continue;}let active=match b.cmd{4=>a.hover_for(i),5=>a.alerts_for(i),9=>a.renewal_for(i),10=>inherited,_=>false};c.toggle(b.label,b.x,b.y,b.w,34.,active,control_enabled(motion::DashHit::Preference(100+i as u32*16+b.cmd),d));}
  c.tx(if inherited{"Using shared defaults"}else{"Custom preferences · saved locally"},44.,342.,350.,28.,13.,400,t.dim);
  c.tx("Applies only to this counter.",44.,469.,350.,30.,13.,400,t.dim);
- c.tx("Quota alerts use the remaining percentage.",444.,336.,350.,25.,12.,400,t.dim);
+ c.tx("1% steps · applies only to this counter.",444.,336.,350.,25.,12.,400,t.dim);
  c.tx("Taskbar preview",444.,420.,350.,28.,14.,600,t.text);
  c.round(444.,459.,350.,72.,6.,t.bg);
  let v=d.window(i);let value=v.map(|v|format!("{}%",if a.used_for(i){v.used_percent}else{v.remaining_percent})).unwrap_or_else(||"—".into());

@@ -414,6 +414,16 @@ fn local(t:i64,fmt:&str)->String{use chrono::{Local,TimeZone};Local.timestamp_op
 fn low(light:bool)->COLORREF{theme(light).red}
 pub(crate) fn level_color(v:i32,light:bool,threshold:i32)->COLORREF{let t=theme(light);if v<=threshold{t.red}else{t.green}}
 pub(crate) fn taskbar_value_color(v:i32,light:bool,threshold:i32,green_enabled:bool,red_enabled:bool)->COLORREF{let t=theme(light);if v>=0&&v<=threshold{if red_enabled{t.red}else{t.hover_text}}else if v>=0&&green_enabled{t.green}else{t.hover_text}}
+pub(crate) fn widget_value_color(values:[i32;2],mode:u8,light:bool,thresholds:[i32;2],green_enabled:bool,red_enabled:bool)->COLORREF{
+ let t=theme(light);
+ if mode==3 {
+  if !values.iter().any(|v|*v>=0){return t.hover_text;}
+  let low=values.iter().enumerate().any(|(i,v)|*v>=0&&*v<=thresholds[i]);
+  return if low {if red_enabled{t.red}else{t.hover_text}}else if green_enabled{t.green}else{t.hover_text};
+ }
+ let (index,value)=match mode{1=>(1,values[1]),2=>if values[0]>=0&&(values[1]<0||values[0]<values[1]||(values[0]==values[1]&&thresholds[0]>=thresholds[1])){(0,values[0])}else{(1,values[1])},_=>(0,values[0])};
+ taskbar_value_color(value,light,thresholds[index],green_enabled,red_enabled)
+}
 // Same padding, row offsets, chart lane height, label margins, fonts and color values as render_card.
 // A quota has a known reset timestamp; chart guides never create measured history.
 pub fn content(f:&mut CardFonts,s:f32,light:bool,i:usize,wnd:Option<&Window>,countdown:&str,points:&[Point],scrub:Option<i32>,threshold:i32,green_indicator:bool,red_indicator:bool,forecast_allowed:bool,graphs:bool)->Rc<CardContent>{
@@ -506,11 +516,11 @@ pub fn unified(f:&mut CardFonts,s:f32,light:bool,providers:&[Option<quotahub::mo
   let name=if i==0{"Codex"}else{"Claude"};
   cv.draw(&logo_mask(i,px(16.)),pad,y,fg,255);
   cv.draw(&mask(name,f.name,light),pad+px(26.),y,fg,255);y+=px(23.);
-  if let Some(p)=snap {for (label,window) in [("5-hour",p.five_hour.as_ref()),("Weekly",p.weekly.as_ref())]{let Some(window)=window else{continue;};
+  if let Some(p)=snap {for (counter,label,window) in [(0,"5-hour",p.five_hour.as_ref()),(1,"Weekly",p.weekly.as_ref())]{let Some(window)=window else{continue;};let threshold=settings.threshold_for(counter);
     cv.draw(&mask(tr(label),f.small,light),pad,y+px(2.),dim,255);
-    let percent=tabular_mask(&format!("{}%",window.remaining_percent),f.value,light);let value_color=taskbar_value_color(window.remaining_percent,light,settings.threshold_for(i),settings.green_indicator,settings.red_indicator);cv.draw(&percent,w-pad-percent.w,y-px(3.),value_color,255);
+    let percent=tabular_mask(&format!("{}%",window.remaining_percent),f.value,light);let value_color=taskbar_value_color(window.remaining_percent,light,threshold,settings.green_indicator,settings.red_indicator);cv.draw(&percent,w-pad-percent.w,y-px(3.),value_color,255);
     let bar_y=y+px(23.);cv.fill_rrect(pad,bar_y,w-pad,bar_y+px(6.),px(3.),t.hover_track,255);
-    if window.remaining_percent>0{cv.fill_rrect(pad,bar_y,pad+((w-2*pad)*window.remaining_percent/100).max(px(6.)),bar_y+px(6.),px(3.),level_color(window.remaining_percent,light,settings.threshold_for(i)),255);}
+    if window.remaining_percent>0{cv.fill_rrect(pad,bar_y,pad+((w-2*pad)*window.remaining_percent/100).max(px(6.)),bar_y+px(6.),px(3.),level_color(window.remaining_percent,light,threshold),255);}
     if let Some(t)=window.reset_at_unix{let mins=(t-now).max(0).saturating_add(59)/60;let text=if t<=now{"Reset due".to_owned()}else if mins>=1440{format!("{} {}d {}h",tr("Resets in"),mins/1440,mins%1440/60)}else{format!("{} {}h {}m",tr("Resets in"),mins/60,mins%60)};
       cv.draw(&mask(&text,f.small,light),pad,bar_y+px(UNIFIED_RESET_TEXT_OFFSET),dim,255);y+=px(UNIFIED_RESET_ROW_HEIGHT);
     }else{y+=px(33.);}
@@ -569,6 +579,17 @@ impl Compositor {
   assert_eq!(taskbar_value_color(80,false,10,false,true),native);
   assert_eq!(taskbar_value_color(5,false,10,false,false),native);
   assert_eq!(taskbar_value_color(-1,false,10,true,true),native);
+ }
+ #[test] fn widget_thresholds_follow_the_selected_quota_counter(){
+  let thresholds=[10,25];let t=Theme::dark();
+  assert_eq!(widget_value_color([8,90],0,false,thresholds,true,true),t.red);
+  assert_eq!(widget_value_color([8,90],1,false,thresholds,true,true),t.green);
+  assert_eq!(widget_value_color([90,20],2,false,thresholds,true,true),t.red);
+  assert_eq!(widget_value_color([20,20],2,false,thresholds,true,true),t.red);
+  assert_eq!(widget_value_color([20,22],3,false,thresholds,true,true),t.red);
+  assert_eq!(widget_value_color([20,22],3,false,thresholds,true,false),t.hover_text);
+  assert_eq!(widget_value_color([20,80],2,false,thresholds,false,true),t.hover_text);
+  assert_eq!(widget_value_color([-1,-1],3,false,thresholds,true,true),t.hover_text);
  }
  #[test] fn hover_and_xaml_share_windows_theme_colors(){
   for (light,expected) in [(false,Theme::dark()),(true,Theme::light())]{

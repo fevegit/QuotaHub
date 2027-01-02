@@ -75,7 +75,7 @@ pub const HOVER_CONTROLS:&[SettingControl]=&[
  SettingControl{cmd:548,label:"Claude",x:226.,y:190.,w:170.},
  SettingControl{cmd:542,label:"History graphs",x:44.,y:268.,w:170.},
  SettingControl{cmd:543,label:"Reset status",x:226.,y:268.,w:170.}];
-// These controls share the same command IDs as the per-counter context menu.
+// Settings controls use counter-scoped command IDs. Context-menu preset IDs remain valid.
 pub const COUNTER_CONTROLS:&[SettingControl]=&[
  SettingControl{cmd:0,label:"Icon",x:44.,y:112.,w:115.},
  SettingControl{cmd:1,label:"Text label",x:167.,y:112.,w:115.},
@@ -85,9 +85,8 @@ pub const COUNTER_CONTROLS:&[SettingControl]=&[
  SettingControl{cmd:10,label:"Use shared defaults",x:44.,y:424.,w:240.},
  SettingControl{cmd:5,label:"Low quota alerts",x:444.,y:112.,w:170.},
  SettingControl{cmd:9,label:"Renewal alerts",x:444.,y:190.,w:170.},
- SettingControl{cmd:6,label:"5%",x:444.,y:268.,w:100.},
- SettingControl{cmd:7,label:"10%",x:552.,y:268.,w:100.},
- SettingControl{cmd:8,label:"25%",x:660.,y:268.,w:100.},
+ SettingControl{cmd:11,label:"− 1%",x:444.,y:268.,w:100.},
+ SettingControl{cmd:12,label:"+ 1%",x:660.,y:268.,w:100.},
 ];
 pub fn settings_page_hit(x:f32,y:f32,tab:usize)->Option<DashHit>{
  if (28.0..138.0).contains(&x)&&(18.0..52.0).contains(&y){return Some(DashHit::Back);}

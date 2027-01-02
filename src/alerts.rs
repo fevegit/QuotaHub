@@ -7,4 +7,5 @@ pub fn compare(old:&Snapshot,new:&Snapshot,p:Settings)->Vec<Notice>{let mut out=
 #[cfg(test)] mod individual_alert_tests{use super::*;use crate::model::Window;
  fn snap(at:i64,remaining:i32)->Snapshot{let w=Window{used_percent:100-remaining,remaining_percent:remaining,duration_minutes:300,reset_at_unix:Some(1000)};Snapshot{scope:Some("same".into()),fetched_at_unix:at,five_hour:Some(w.clone()),weekly:Some(Window{duration_minutes:10080,..w}),..Default::default()}}
  #[test]fn weekly_only_and_own_threshold(){let mut p=Settings::default();p.counter_command(121);p.counter_command(124);assert_eq!(compare(&snap(100,26),&snap(160,24),p),vec![Notice::Low(1,24)]);assert!(compare(&snap(160,24),&snap(220,23),p).is_empty());}
+ #[test]fn custom_warning_threshold_is_used_for_its_counter(){let mut p=Settings::default();p.counter_command(105);p.counter_command(111);assert_eq!(p.threshold_for(0),9);assert_eq!(compare(&snap(100,10),&snap(160,9),p),vec![Notice::Low(0,9)]);}
 }

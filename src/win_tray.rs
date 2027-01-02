@@ -347,7 +347,9 @@ impl App {
                 let value=match self.settings.widget_modes[i] {0=>fmt(v[i][0]),1=>fmt(v[i][1]),2=>fmt(level),_=>format!("{}/{}",fmt(v[i][0]),fmt(v[i][1]))};
                 format!("{label} {value}")
             } else if level < 0 { "-".into() } else if self.settings.used_for(i) {(100-level).to_string()} else { level.to_string() };
-            let color=crate::win_card::taskbar_value_color(level,self.light,self.settings.threshold_for(i),self.settings.green_indicator,self.settings.red_indicator);
+            let thresholds=[self.settings.threshold_for(0),self.settings.threshold_for(1)];
+            let color=values.map(|v|crate::win_card::widget_value_color(v[i],self.settings.widget_modes[i],self.light,thresholds,self.settings.green_indicator,self.settings.red_indicator))
+                .unwrap_or_else(||crate::win_card::taskbar_value_color(level,self.light,self.settings.threshold_for(i),self.settings.green_indicator,self.settings.red_indicator));
             let Some(icon) = icons::number_icon(&text, color, if level>=0&&self.settings.used_for(i){100-level}else{level}, size, self.light) else { continue; };
             let mut d = data(hwnd, uid);
             d.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_SHOWTIP;

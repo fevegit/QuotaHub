@@ -141,7 +141,8 @@ fn render(k:FrameKey,p:&Paint,pose:SurfacePose)->(Vec<u32>,u32,u32,[Rect;2]){
     let mut cv=Canvas{w:width,h:height,px:vec![0x0100_0000;(width*height)as usize]};
     for (slot,r) in rects.iter().enumerate(){let i=order[slot];let level=k.levels[i];let (a,b)=&p.masks[slot];let x=pose.x[i];
       let y=|h:i32|r.top+(r.bottom-r.top-h)/2;
-      let color=crate::win_card::taskbar_value_color(level,k.light,k.thresholds[i],k.green_indicator,k.red_indicator);
+      let values=k.providers.map(|providers|providers[i]).unwrap_or([level;2]);
+      let color=crate::win_card::widget_value_color(values,k.modes[i],k.light,k.thresholds,k.green_indicator,k.red_indicator);
       cv.draw(a,x,y(a.h),if k.icons[i]{fg}else{dim},255);cv.draw(b,x+a.w+gap,y(b.h),color,255);
     }
     // Same composition order as BatteryHub::hover_pixels: content over a separate plate.
